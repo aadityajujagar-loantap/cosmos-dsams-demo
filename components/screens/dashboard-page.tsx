@@ -155,6 +155,7 @@ export function DashboardPage() {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [sourcingPartner, setSourcingPartner] = useState("");
   const [managerView, setManagerView] = useState<"overview" | "verificationQueue" | "onHoldQueue" | "activeQueue">("overview");
+  const [authorityView, setAuthorityView] = useState<"dashboard" | "verificationQueue">("dashboard");
   const [authorityTab, setAuthorityTab] = useState<string>("in_process");
   const [authoritySearch, setAuthoritySearch] = useState<string>("");
   const [authorityStatusFilter, setAuthorityStatusFilter] = useState<string>("");
@@ -611,6 +612,19 @@ export function DashboardPage() {
     return filteredAuthorityDsas.slice(start, start + authorityPageSize);
   }, [filteredAuthorityDsas, authorityPage]);
 
+  const authorityVerificationDsas = useMemo(() => {
+    const q = authoritySearch.toLowerCase().trim();
+    if (!q) return pendingDsas;
+    return pendingDsas.filter((dsa: any) => {
+      const n = String(dsa.name || dsa.entity_name || "").toLowerCase();
+      const c = String(dsa.code || dsa.dsa_code || "").toLowerCase();
+      const p = String(dsa.pan || dsa.pan_no || "").toLowerCase();
+      const m = String(dsa.mobile || dsa.mobile_no || dsa.phone || "").toLowerCase();
+      const ct = String(dsa.city || "").toLowerCase();
+      return n.includes(q) || c.includes(q) || p.includes(q) || m.includes(q) || ct.includes(q);
+    });
+  }, [pendingDsas, authoritySearch]);
+
   const branchStats = useMemo(
     () => ({
       active: branchDsas.filter((item) => {
@@ -1052,6 +1066,128 @@ export function DashboardPage() {
   // If no user context, return loading or access state handled by app shell redirect
   if (!currentUser) return null;
 
+  const renderVerificationQueueCard = (queueDsas: LiveDsa[]) => (
+    <Card className="shadow-md">
+      <CardHeader className="flex-row items-center justify-between border-b border-slate-100 pb-4">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">
+            {currentUser.role === "DSA Credit" ? "Pending DSA Credit Approval Queue" : "Pending DSA Verification Queue"}
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {currentUser.role === "DSA Credit"
+              ? "Open each Branch-submitted profile, review KYC, documents, bank details, and business information, then approve or reject from the profile page."
+              : "Open each profile, verify KYC, documents, bank details, and business information, then approve or reject from the profile page."}
+          </p>
+        </div>
+        <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">
+          {queueDsas.length} awaiting
+        </span>
+      </CardHeader>
+      <CardContent className="p-0">
+        {listLoading ? (
+          <div className="flex items-center justify-center py-20">
+            <span className="h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600" />
+          </div>
+        ) : queueDsas.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="bg-slate-50/75 border-b border-slate-100 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                  <th className="p-4 pl-6">Partner</th>
+                  <th className="p-4">Contact</th>
+                  <th className="p-4">City</th>
+                  <th className="p-4">Workflow Stage</th>
+                  <th className="p-4">Assigned User / Desk</th>
+                  <th className="p-4">Status</th>
+                  <th className="p-4 text-right pr-6">Profile Review</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {queueDsas.map((dsa) => {
+                  const access = resolveCaseAccess(dsa, currentUser?.role);
+                  const locked = !access.allowed;
+                  const lockNote = describeCaseLock(
+                    access.reason,
+                    dsa.current_approval_level,
+                  );
+                  const stageDisplay = resolveWorkflowStageDisplay(dsa);
+                  const deskDisplay = resolveAssignedDeskDisplay(dsa);
+                  return (
+                    <tr
+                      className={cn(
+                        "transition",
+                        locked ? CASE_VIEW_ONLY_ROW_CLASS : "hover:bg-slate-50/40",
+                      )}
+                      key={dsa.id}
+                    >
+                      <td className="p-4 pl-6">
+                        <div className="flex items-center gap-2">
+                          <div className="font-semibold text-slate-800">{dsa.name}</div>
+                          {locked ? (
+                            <span className={CASE_VIEW_ONLY_BADGE_CLASS}>
+                              <Lock className="h-3 w-3" />
+                              View only
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="text-xs text-slate-500">{dsa.business_type}</div>
+                      </td>
+                      <td className="p-4 text-xs text-slate-600">
+                        <div className="font-mono text-slate-700 font-semibold">{dsa.code}</div>
+                        <div>{dsa.mobile || dsa.email}</div>
+                      </td>
+                      <td className="p-4 text-slate-700 font-medium">{dsa.city}</td>
+                      <td className="p-4 whitespace-nowrap">
+                        <span className={cn("inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold border", stageDisplay.badgeClass)}>
+                          {stageDisplay.label}
+                        </span>
+                      </td>
+                      <td className="p-4 whitespace-nowrap">
+                        <div className="flex flex-col">
+                          <span className={cn("text-xs font-semibold", deskDisplay.isPooled ? "text-slate-500 italic" : "text-slate-800")}>
+                            {deskDisplay.title}
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            {deskDisplay.subtitle}
+                            {deskDisplay.isLocked && (
+                              <span className="ml-1 text-amber-600 font-medium">(Locked)</span>
+                            )}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="p-4 whitespace-nowrap">
+                        <StatusBadge status={dsa.onboarding_status} />
+                      </td>
+                      <td className="p-4 text-right pr-6">
+                        {locked ? (
+                          <Button disabled size="sm" title={lockNote} type="button" variant="outline">
+                            View only
+                          </Button>
+                        ) : (
+                          <Link href={`/dsa/${dsa.id}`}>
+                            <Button size="sm" type="button" variant="outline">
+                              View full profile
+                            </Button>
+                          </Link>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="p-8 text-center text-slate-500">
+            <CheckCircle2 className="h-10 w-10 text-emerald-500 mx-auto mb-2" />
+            <p className="text-sm font-semibold text-slate-700">Verification queue is empty.</p>
+            <p className="text-xs text-slate-400 mt-0.5">All onboarded partners have been processed.</p>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+
   // ----------------------------------------------------
   // VIEW RENDERER BASED ON USER ROLE
   // ----------------------------------------------------
@@ -1091,125 +1227,7 @@ export function DashboardPage() {
             </Button>
           </div>
 
-          <Card className="shadow-md">
-            <CardHeader className="flex-row items-center justify-between border-b border-slate-100 pb-4">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  {currentUser.role === "DSA Credit" ? "Pending DSA Credit Approval Queue" : "Pending DSA Verification Queue"}
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {currentUser.role === "DSA Credit"
-                    ? "Open each Branch-submitted profile, review KYC, documents, bank details, and business information, then approve or reject from the profile page."
-                    : "Open each profile, verify KYC, documents, bank details, and business information, then approve or reject from the profile page."}
-                </p>
-              </div>
-              <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">
-                {pendingDsas.length} awaiting
-              </span>
-            </CardHeader>
-            <CardContent className="p-0">
-              {listLoading ? (
-                <div className="flex items-center justify-center py-20">
-                  <span className="h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600" />
-                </div>
-              ) : pendingDsas.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead>
-                      <tr className="bg-slate-50/75 border-b border-slate-100 text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                        <th className="p-4 pl-6">Partner</th>
-                        <th className="p-4">Contact</th>
-                        <th className="p-4">City</th>
-                        <th className="p-4">Workflow Stage</th>
-                        <th className="p-4">Assigned User / Desk</th>
-                        <th className="p-4">Status</th>
-                        <th className="p-4 text-right pr-6">Profile Review</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {pendingDsas.map((dsa) => {
-                        const access = resolveCaseAccess(dsa, currentUser?.role);
-                        const locked = !access.allowed;
-                        const lockNote = describeCaseLock(
-                          access.reason,
-                          dsa.current_approval_level,
-                        );
-                        const stageDisplay = resolveWorkflowStageDisplay(dsa);
-                        const deskDisplay = resolveAssignedDeskDisplay(dsa);
-                        return (
-                        <tr
-                          className={cn(
-                            "transition",
-                            locked ? CASE_VIEW_ONLY_ROW_CLASS : "hover:bg-slate-50/40",
-                          )}
-                          key={dsa.id}
-                        >
-                          <td className="p-4 pl-6">
-                            <div className="flex items-center gap-2">
-                              <div className="font-semibold text-slate-800">{dsa.name}</div>
-                              {locked ? (
-                                <span className={CASE_VIEW_ONLY_BADGE_CLASS}>
-                                  <Lock className="h-3 w-3" />
-                                  View only
-                                </span>
-                              ) : null}
-                            </div>
-                            <div className="text-xs text-slate-500">{dsa.business_type}</div>
-                          </td>
-                          <td className="p-4 text-xs text-slate-600">
-                            <div className="font-mono text-slate-700 font-semibold">{dsa.code}</div>
-                            <div>{dsa.mobile || dsa.email}</div>
-                          </td>
-                          <td className="p-4 text-slate-700 font-medium">{dsa.city}</td>
-                          <td className="p-4 whitespace-nowrap">
-                            <span className={cn("inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold border", stageDisplay.badgeClass)}>
-                              {stageDisplay.label}
-                            </span>
-                          </td>
-                          <td className="p-4 whitespace-nowrap">
-                            <div className="flex flex-col">
-                              <span className={cn("text-xs font-semibold", deskDisplay.isPooled ? "text-slate-500 italic" : "text-slate-800")}>
-                                {deskDisplay.title}
-                              </span>
-                              <span className="text-[11px] text-slate-500">
-                                {deskDisplay.subtitle}
-                                {deskDisplay.isLocked && (
-                                  <span className="ml-1 text-amber-600 font-medium">(Locked)</span>
-                                )}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="p-4 whitespace-nowrap">
-                            <StatusBadge status={dsa.onboarding_status} />
-                          </td>
-                          <td className="p-4 text-right pr-6">
-                            {locked ? (
-                              <Button disabled size="sm" title={lockNote} type="button" variant="outline">
-                                View only
-                              </Button>
-                            ) : (
-                              <Link href={`/dsa/${dsa.id}`}>
-                                <Button size="sm" type="button" variant="outline">
-                                  View full profile
-                                </Button>
-                              </Link>
-                            )}
-                          </td>
-                        </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="p-8 text-center text-slate-500">
-                  <CheckCircle2 className="h-10 w-10 text-emerald-500 mx-auto mb-2" />
-                  <p className="text-sm font-semibold text-slate-700">Verification queue is empty.</p>
-                  <p className="text-xs text-slate-400 mt-0.5">All onboarded partners have been processed.</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          {renderVerificationQueueCard(pendingDsas)}
         </div>
       );
     }
@@ -1955,6 +1973,32 @@ export function DashboardPage() {
           title={`${roleTitle} Dashboard`}
         />
 
+        <div className="mb-6 inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
+          <Button
+            onClick={() => setAuthorityView("dashboard")}
+            size="sm"
+            type="button"
+            variant={authorityView === "dashboard" ? "secondary" : "ghost"}
+          >
+            Branch Dashboard
+          </Button>
+          <Button
+            onClick={() => setAuthorityView("verificationQueue")}
+            size="sm"
+            type="button"
+            variant={authorityView === "verificationQueue" ? "secondary" : "ghost"}
+          >
+            Verification Queue
+            <span className="ml-1 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">
+              {authorityVerificationDsas.length}
+            </span>
+          </Button>
+        </div>
+
+        {authorityView === "verificationQueue" ? (
+          renderVerificationQueueCard(authorityVerificationDsas)
+        ) : (
+        <>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <KpiCard
             change="Awaiting Action"
@@ -2307,6 +2351,8 @@ export function DashboardPage() {
             </div>
           </div>
         </Modal>
+        </>
+        )}
       </div>
     );
   } else if (currentUser.role === "DSA Partner") {

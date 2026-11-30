@@ -120,12 +120,7 @@ const saveCachedVerification = (rawToken: string, res: VerificationResult) => {
 const isAlreadyOrExpiredMessage = (msg?: string): boolean => {
   if (!msg) return false;
   const lower = msg.toLowerCase();
-  return (
-    lower.includes("invalid or expired") ||
-    lower.includes("already") ||
-    lower.includes("expired") ||
-    lower.includes("not found")
-  );
+  return lower.includes("already") && !lower.includes("expired");
 };
 
 const extractCleanToken = (rawInput: string): string => {

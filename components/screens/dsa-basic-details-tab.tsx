@@ -1573,7 +1573,11 @@ export function DsaBasicDetailsTab({
                     <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
                       <Check className="h-3 w-3" /> Verified
                     </span>
-                  ) : null}
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                      Consent Pending
+                    </span>
+                  )}
                 </div>
               }
             />

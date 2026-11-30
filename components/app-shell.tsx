@@ -338,6 +338,23 @@ export function AppShell({ children }: { children: ReactNode }) {
   const branchDropdownRef = useRef<HTMLDivElement>(null);
   const branchSearchInputRef = useRef<HTMLInputElement>(null);
 
+  const isOnboardingPage = Boolean(pathname?.startsWith("/dsa/onboarding"));
+
+  const isSelectedBranchInAssigned = useMemo(() => {
+    if (!selectedBranchCode || selectedBranchCode === "ALL") return false;
+    return branchScope.assignedBranches.some(
+      (b) => b.branch_code.toUpperCase() === selectedBranchCode.toUpperCase()
+    );
+  }, [selectedBranchCode, branchScope.assignedBranches]);
+
+  useEffect(() => {
+    const handleOpenSelector = () => {
+      setIsBranchDropdownOpen(true);
+    };
+    window.addEventListener("branch:open-selector", handleOpenSelector);
+    return () => window.removeEventListener("branch:open-selector", handleOpenSelector);
+  }, []);
+
   useEffect(() => {
     if (!isBranchDropdownOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
@@ -370,10 +387,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [isBranchDropdownOpen]);
 
   const currentActiveBranch = useMemo(() => {
-    if (selectedBranchCode === "ALL") {
+    if (selectedBranchCode === "ALL" || (isOnboardingPage && !isSelectedBranchInAssigned)) {
       return {
         code: "ALL",
-        name: `All Assigned Branches (${branchScope.assignedBranches.length})`,
+        name: isOnboardingPage
+          ? "Select Branch (Required)"
+          : `All Assigned Branches (${branchScope.assignedBranches.length})`,
       };
     }
     const found = branchScope.assignedBranches.find((b) => b.branch_code === selectedBranchCode);
@@ -387,7 +406,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       code: selectedBranchCode,
       name: selectedBranchCode,
     };
-  }, [selectedBranchCode, branchScope.assignedBranches]);
+  }, [selectedBranchCode, branchScope.assignedBranches, isOnboardingPage, isSelectedBranchInAssigned]);
 
   const filteredAssignedBranches = useMemo(() => {
     if (!branchSearch.trim()) return branchScope.assignedBranches;
@@ -1171,27 +1190,41 @@ export function AppShell({ children }: { children: ReactNode }) {
                   type="button"
                   onClick={() => setIsBranchDropdownOpen((prev) => !prev)}
                   className={cn(
-                    "group flex items-center gap-2.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 shadow-2xs hover:border-slate-400 hover:bg-slate-50/60 transition-all cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-sky-500/20",
+                    "group flex items-center gap-2.5 rounded-xl border px-3 py-1.5 shadow-2xs transition-all cursor-pointer text-left focus:outline-none focus:ring-2",
+                    isOnboardingPage && !isSelectedBranchInAssigned
+                      ? "border-amber-400 bg-amber-50/70 hover:border-amber-500 hover:bg-amber-50 ring-2 ring-amber-400/20 focus:ring-amber-500/20"
+                      : "border-slate-300 bg-white hover:border-slate-400 hover:bg-slate-50/60 focus:ring-sky-500/20",
                     isBranchDropdownOpen && "border-sky-500 ring-2 ring-sky-500/20 shadow-sm bg-white"
                   )}
                   aria-expanded={isBranchDropdownOpen}
                   aria-haspopup="listbox"
                   aria-label="Select Assigned Branch"
                 >
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 border border-sky-100 text-sky-700 shrink-0 group-hover:bg-sky-100/80 transition-colors">
+                  <div className={cn(
+                    "flex h-8 w-8 items-center justify-center rounded-lg border shrink-0 transition-colors",
+                    isOnboardingPage && !isSelectedBranchInAssigned
+                      ? "bg-amber-100 border-amber-200 text-amber-700"
+                      : "bg-sky-50 border-sky-100 text-sky-700 group-hover:bg-sky-100/80"
+                  )}>
                     <Building2 className="h-4 w-4" />
                   </div>
 
                   <div className="flex flex-col min-w-0 pr-1">
                     <div className="flex items-center gap-1.5 leading-none mb-0.5">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      <span className={cn(
+                        "text-[10px] font-bold uppercase tracking-wider",
+                        isOnboardingPage && !isSelectedBranchInAssigned ? "text-amber-700" : "text-slate-400"
+                      )}>
                         Branch Scope
                       </span>
                       <span className="inline-flex items-center rounded-full bg-slate-100 px-1.5 py-0.2 text-[9px] font-semibold text-slate-600">
                         {branchScope.assignedBranches.length}
                       </span>
                     </div>
-                    <span className="text-xs sm:text-sm font-bold text-slate-900 truncate max-w-[180px] sm:max-w-[260px] leading-tight">
+                    <span className={cn(
+                      "text-xs sm:text-sm font-bold truncate max-w-[180px] sm:max-w-[260px] leading-tight",
+                      isOnboardingPage && !isSelectedBranchInAssigned ? "text-amber-950" : "text-slate-900"
+                    )}>
                       {currentActiveBranch.name}
                     </span>
                   </div>
@@ -1246,8 +1279,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
                     {/* Scrollable branch options */}
                     <div className="p-1 max-h-64 overflow-y-auto space-y-0.5">
-                      {/* All Assigned Branches option */}
-                      {!branchSearch && (
+                      {/* All Assigned Branches option (disabled on DSA onboarding so Maker must pick a branch) */}
+                      {!branchSearch && !isOnboardingPage && (
                         <button
                           type="button"
                           role="option"
@@ -1282,7 +1315,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                         </button>
                       )}
 
-                      {!branchSearch && branchScope.assignedBranches.length > 0 && (
+                      {!branchSearch && !isOnboardingPage && branchScope.assignedBranches.length > 0 && (
                         <div className="my-1 border-t border-slate-100" />
                       )}
 
@@ -1345,8 +1378,14 @@ export function AppShell({ children }: { children: ReactNode }) {
 
                     {/* Footer info */}
                     <div className="px-3 py-1.5 border-t border-slate-100 bg-slate-50/40 text-[10px] text-slate-400 flex items-center justify-between">
-                      <span>Active View Scope</span>
-                      <span className="font-mono font-medium text-slate-600">{selectedBranchCode === "ALL" ? "All Branches" : selectedBranchCode}</span>
+                      <span>{isOnboardingPage ? "Onboarding Branch" : "Active View Scope"}</span>
+                      <span className="font-mono font-medium text-slate-600">
+                        {isSelectedBranchInAssigned
+                          ? selectedBranchCode
+                          : isOnboardingPage
+                          ? "Select a branch"
+                          : "All Branches"}
+                      </span>
                     </div>
                   </div>
                 )}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -456,21 +456,107 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
   const [dsaType, setDsaType] = useState<DsaType>("INDIVIDUAL");
   const [branches, setBranches] = useState<any[]>([]);
   const [loadingBranches, setLoadingBranches] = useState<boolean>(true);
+  const [branchId, setBranchId] = useState<string>("");
+
+  const subscribeToActiveBranch = useCallback((callback: () => void) => {
+    if (typeof window === "undefined") return () => {};
+    window.addEventListener("branch:change", callback);
+    window.addEventListener("user:refreshed", callback);
+    window.addEventListener("storage", callback);
+    return () => {
+      window.removeEventListener("branch:change", callback);
+      window.removeEventListener("user:refreshed", callback);
+      window.removeEventListener("storage", callback);
+    };
+  }, []);
+
+  const activeBranchCode = useSyncExternalStore(
+    subscribeToActiveBranch,
+    () => (mode === "branch" ? getActiveBranchCode() : ""),
+    () => (mode === "branch" ? "ALL" : "")
+  );
+
+  const branchScope = useMemo(
+    () => getUserBranchScopeSync(currentUser, branches),
+    [currentUser, branches]
+  );
 
   // For makers/checkers, only show their assigned branches in the form dropdown
   const visibleBranches = useMemo(() => {
-    const scope = getUserBranchScopeSync(currentUser, branches);
-    if (!scope.isBranchRestricted || scope.branchCodes.length === 0) return branches;
+    if (!branchScope.isBranchRestricted || branchScope.branchCodes.length === 0) return branches;
     return branches.filter((b: any) =>
-      scope.branchCodes.includes(String(b.branch_code || "").trim().toUpperCase())
+      branchScope.branchCodes.includes(String(b.branch_code || "").trim().toUpperCase())
     );
-  }, [branches, currentUser]);
+  }, [branches, branchScope]);
+
+  const normalizedActiveBranchCode = activeBranchCode.trim().toUpperCase();
+  const isValidTopBranchSelected = Boolean(
+    normalizedActiveBranchCode &&
+    normalizedActiveBranchCode !== "ALL" &&
+    branchScope.branchCodes.includes(normalizedActiveBranchCode)
+  );
+  const requiresTopBranchSelection = Boolean(
+    mode === "branch" &&
+    branchScope.isBranchRestricted &&
+    branchScope.assignedBranches.length > 0 &&
+    !isValidTopBranchSelected
+  );
+
+  // Derive branchId cleanly from top-bar selection in branch mode (zero setState-in-effect, never fallback on "ALL")
+  const effectiveBranchId = useMemo(() => {
+    if (mode !== "branch") return branchId;
+    if (branches.length === 0) return "";
+    if (branchScope.isBranchRestricted && branchScope.assignedBranches.length > 0) {
+      if (!isValidTopBranchSelected) return "";
+      const match = branches.find(
+        (b: { branch_code?: string }) =>
+          String(b.branch_code || "").trim().toUpperCase() === normalizedActiveBranchCode
+      );
+      return match ? String(match.id ?? match.branch_id ?? "") : "";
+    }
+    if (isValidTopBranchSelected) {
+      const match = branches.find(
+        (b: { branch_code?: string }) =>
+          String(b.branch_code || "").trim().toUpperCase() === normalizedActiveBranchCode
+      );
+      if (match) return String(match.id ?? match.branch_id ?? "");
+    }
+    const userBranchCode = (
+      authService.getUser()?.branch_code ||
+      authService.getUser()?.branch_codes?.[0] ||
+      ""
+    )
+      .trim()
+      .toUpperCase();
+    const assignedBranch = userBranchCode
+      ? branches.find(
+          (b: { branch_code?: string }) =>
+            String(b.branch_code || "").trim().toUpperCase() === userBranchCode
+        )
+      : null;
+    const preferred = assignedBranch || branches[0];
+    return String(preferred.id ?? preferred.branch_id ?? "");
+  }, [mode, branchId, branches, branchScope, isValidTopBranchSelected, normalizedActiveBranchCode]);
+
+  const activeAssignedBranchInfo = useMemo(() => {
+    const matched = branches.find(
+      (b: { id?: number | string; branch_id?: number | string }) =>
+        String(b.id ?? b.branch_id) === String(effectiveBranchId)
+    );
+    if (matched) return matched;
+    if (!normalizedActiveBranchCode || normalizedActiveBranchCode === "ALL") return null;
+    return (
+      branchScope.assignedBranches.find(
+        (b) => b.branch_code.toUpperCase() === normalizedActiveBranchCode
+      ) || null
+    );
+  }, [branches, effectiveBranchId, normalizedActiveBranchCode, branchScope.assignedBranches]);
+
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submittedDsa, setSubmittedDsa] = useState<any | null>(null);
   const [createdDsaId, setCreatedDsaId] = useState<number | string | null>(null);
 
   // Self-Onboarding OTP verification state
-  const [branchId, setBranchId] = useState<string>("");
   const [otpSent, setOtpSent] = useState<boolean>(false);
   const [otpVerified, setOtpVerified] = useState<boolean>(mode === "branch");
   const [otpValue, setOtpValue] = useState<string>("");
@@ -704,7 +790,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     setIsMounted(true);
   }, []);
 
-  // Fetch branches on mount and guarantee valid selection
+  // Fetch branches on mount and initialize selection for self mode
   useEffect(() => {
     let mounted = true;
     setLoadingBranches(true);
@@ -713,26 +799,26 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         const list = res?.data ?? res ?? [];
         if (mounted && Array.isArray(list) && list.length > 0) {
           setBranches(list);
-          setBranchId((curr) => {
-            if (curr && list.some((b: any) => String(b.id ?? b.branch_id) === String(curr))) {
-              return curr;
-            }
-            // Prefer the branch selected in the top dropdown (if not "ALL")
-            const activeBranchCode = getActiveBranchCode();
-            if (activeBranchCode && activeBranchCode !== "ALL") {
-              const activeMatch = list.find(
-                (b: any) => String(b.branch_code || "").trim().toUpperCase() === activeBranchCode.trim().toUpperCase()
-              );
-              if (activeMatch) return String(activeMatch.id ?? activeMatch.branch_id ?? "");
-            }
-            // Fall back to user's primary assigned branch
-            const userBranchCode = (authService.getUser()?.branch_code || authService.getUser()?.branch_codes?.[0] || "").trim().toUpperCase();
-            const assignedBranch = userBranchCode
-              ? list.find((b: any) => String(b.branch_code || "").trim().toUpperCase() === userBranchCode)
-              : null;
-            const preferred = assignedBranch || list[0];
-            return String(preferred.id ?? preferred.branch_id ?? "");
-          });
+          if (mode === "self") {
+            setBranchId((curr) => {
+              if (curr && list.some((b: any) => String(b.id ?? b.branch_id) === String(curr))) {
+                return curr;
+              }
+              const activeCode = getActiveBranchCode();
+              if (activeCode && activeCode !== "ALL") {
+                const activeMatch = list.find(
+                  (b: any) => String(b.branch_code || "").trim().toUpperCase() === activeCode.trim().toUpperCase()
+                );
+                if (activeMatch) return String(activeMatch.id ?? activeMatch.branch_id ?? "");
+              }
+              const userBranchCode = (authService.getUser()?.branch_code || authService.getUser()?.branch_codes?.[0] || "").trim().toUpperCase();
+              const assignedBranch = userBranchCode
+                ? list.find((b: any) => String(b.branch_code || "").trim().toUpperCase() === userBranchCode)
+                : null;
+              const preferred = assignedBranch || list[0];
+              return String(preferred.id ?? preferred.branch_id ?? "");
+            });
+          }
         }
       })
       .catch(() => {
@@ -741,7 +827,9 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
             { id: 1, branch_name: "Main Branch", branch_code: "BR001" },
           ];
           setBranches(fallback);
-          setBranchId((curr) => curr || "1");
+          if (mode === "self") {
+            setBranchId((curr) => curr || "1");
+          }
         }
       })
       .finally(() => {
@@ -750,24 +838,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     return () => {
       mounted = false;
     };
-  }, []);
-
-  // Sync branchId when maker changes top-bar branch dropdown
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const code = (e as CustomEvent<{ branchCode: string }>).detail?.branchCode;
-      if (!code || code === "ALL") return;
-      setBranches((list) => {
-        const match = list.find(
-          (b: any) => String(b.branch_code || "").trim().toUpperCase() === code.trim().toUpperCase()
-        );
-        if (match) setBranchId(String(match.id ?? match.branch_id ?? ""));
-        return list;
-      });
-    };
-    window.addEventListener("branch:change", handler);
-    return () => window.removeEventListener("branch:change", handler);
-  }, []);
+  }, [mode]);
 
   // Fetch title options from master values API
   useEffect(() => {
@@ -1013,15 +1084,16 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     }
   }, [dsaType, officeAddress, officeStateName, officeCity, officePincode]);
 
-  // Ensure branchId always resolves to a valid existing branch
+  // Ensure branchId always resolves to a valid existing branch in self mode
   useEffect(() => {
+    if (mode === "branch") return;
     if (branches.length > 0) {
       const exists = branches.some((b: any) => String(b.id ?? b.branch_id) === String(branchId));
       if (!exists) {
         setBranchId(String(branches[0].id ?? branches[0].branch_id ?? ""));
       }
     }
-  }, [branches, branchId]);
+  }, [branches, branchId, mode]);
 
   // Keep contact person updated for Individual DSA
   useEffect(() => {
@@ -1045,7 +1117,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         if (data.createdDsaId) setCreatedDsaId(data.createdDsaId);
         if (data.step) setStep(data.step);
         if (data.dsaType) setDsaType(data.dsaType);
-        if (data.branchId) setBranchId(data.branchId);
+        if (data.branchId && mode === "self") setBranchId(data.branchId);
         if (data.otpSent !== undefined) setOtpSent(Boolean(data.otpSent));
         if (data.otpVerified !== undefined) setOtpVerified(Boolean(data.otpVerified));
         if (data.uploadedDocs) setUploadedDocs(parseUploadedDocs(data.uploadedDocs));
@@ -1363,7 +1435,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
           createdDsaId,
           step,
           dsaType,
-          branchId,
+          branchId: effectiveBranchId,
           otpSent,
           otpVerified,
           uploadedDocs: serializedDocs,
@@ -1448,7 +1520,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     submittedDsa,
     step,
     dsaType,
-    branchId,
+    effectiveBranchId,
     otpSent,
     otpVerified,
     uploadedDocs,
@@ -2401,6 +2473,17 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
 
   const validateStep = (currentStep: number): boolean => {
     if (currentStep === 1) {
+      if (mode === "branch") {
+        const hasMatchedBranch = branches.some((b) => String(b.id ?? b.branch_id) === String(effectiveBranchId));
+        if (requiresTopBranchSelection || !effectiveBranchId || !hasMatchedBranch) {
+          toast({
+            title: "Branch Selection Required",
+            description: "Please select a specific branch from the top Branch Scope dropdown before proceeding.",
+            variant: "warning",
+          });
+          return false;
+        }
+      }
       if (mode === "self" && !otpVerified) {
         toast({ title: "OTP Verification Required", description: "Please verify mobile number before proceeding.", variant: "warning" });
         return false;
@@ -2809,10 +2892,20 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       return;
     }
 
+    const matchedBranch = branches.find((b) => String(b.id ?? b.branch_id) === String(effectiveBranchId));
+    if (mode === "branch" && (requiresTopBranchSelection || !effectiveBranchId || !matchedBranch)) {
+      toast({
+        title: "Branch Selection Required",
+        description: "Please select a specific branch from the top Branch Scope dropdown before submitting.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setIsSubmitting(true);
 
-    const selectedBranch = branches.find((b) => String(b.id ?? b.branch_id) === String(branchId)) || branches[0];
-    const validBranchId = selectedBranch ? Number(selectedBranch.id ?? selectedBranch.branch_id) : (Number(branchId) || 1);
+    const selectedBranch = matchedBranch || (mode === "self" ? branches[0] : undefined);
+    const validBranchId = selectedBranch ? Number(selectedBranch.id ?? selectedBranch.branch_id) : (Number(effectiveBranchId) || 1);
 
     const resolvedPriorExperience =
       priorExperienceDetails.trim() ||
@@ -3299,7 +3392,70 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         )}
       </div>
 
-      {/* Stepper Progress Bar */}
+      {mode === "branch" && !isMounted ? (
+        <Card className="border-slate-200 shadow-sm bg-white">
+          <CardContent className="flex items-center justify-center py-16 text-sm text-slate-500 gap-2">
+            <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+            <span>Loading branch configuration...</span>
+          </CardContent>
+        </Card>
+      ) : requiresTopBranchSelection ? (
+        <Card className="border-amber-200 bg-amber-50/40 shadow-sm">
+          <CardContent className="flex flex-col items-center justify-center py-12 px-6 text-center max-w-lg mx-auto space-y-4">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 border border-amber-200 text-amber-700">
+              <Building2 className="h-7 w-7" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-bold text-slate-900">
+                Select a Branch to Start Onboarding
+              </h2>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Maker must choose a specific branch before starting DSA onboarding. <span className="font-semibold text-slate-800">All Assigned Branches</span> cannot be used here — please select a branch from the <span className="font-semibold text-slate-800">Branch Scope</span> dropdown at the top bar.
+              </p>
+            </div>
+            <Button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                window.dispatchEvent(new CustomEvent("branch:open-selector"));
+              }}
+              className="bg-blue-600 hover:bg-blue-700 text-white font-semibold gap-2"
+            >
+              <Building2 className="h-4 w-4" />
+              Choose Branch from Top Dropdown
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          {mode === "branch" && branchScope.isBranchRestricted && activeAssignedBranchInfo && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-2.5 text-xs">
+              <div className="flex items-center gap-2 text-sky-950">
+                <Building2 className="h-4 w-4 text-sky-600 shrink-0" />
+                <span>
+                  Onboarding under Branch:{" "}
+                  <strong className="font-bold">
+                    {activeAssignedBranchInfo.branch_name || activeAssignedBranchInfo.branch_code}
+                    {activeAssignedBranchInfo.branch_code ? ` (${activeAssignedBranchInfo.branch_code})` : ""}
+                  </strong>
+                </span>
+              </div>
+              {branchScope.assignedBranches.length > 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    window.dispatchEvent(new CustomEvent("branch:open-selector"));
+                  }}
+                  className="font-semibold text-sky-700 hover:text-sky-900 hover:underline cursor-pointer"
+                >
+                  Change Branch
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Stepper Progress Bar */}
       <div className="mb-8">
         <div className="hidden sm:grid sm:grid-cols-6 gap-2">
           {[
@@ -5928,10 +6084,10 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                 <div className="sm:text-right">
                   <span className="font-bold text-slate-900">Review Date:</span> {formatDate(new Date().toISOString())}
                 </div>
-                {mode === "branch" && branchId && (
+                {mode === "branch" && effectiveBranchId && (
                   <div className="sm:text-right">
                     <span className="font-bold text-slate-900">Home Branch:</span>{" "}
-                    <span className="font-semibold text-slate-800">{branches.find((b) => String(b.id) === String(branchId))?.branch_name || branchId}</span>
+                    <span className="font-semibold text-slate-800">{branches.find((b) => String(b.id ?? b.branch_id) === String(effectiveBranchId))?.branch_name || effectiveBranchId}</span>
                   </div>
                 )}
               </div>
@@ -6455,6 +6611,8 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
           </div>
         </CardContent>
       </Card>
+        </>
+      )}
     </div>
   );
 }
