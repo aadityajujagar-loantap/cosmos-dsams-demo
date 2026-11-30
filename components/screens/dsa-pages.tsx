@@ -4341,6 +4341,36 @@ export function DsaProfilePage({ id }: { id: string }) {
     string | null
   >(null);
   const [downloadingAgreement, setDownloadingAgreement] = useState(false);
+  const [resendingConsent, setResendingConsent] = useState(false);
+
+  const handleResendConsentEmail = async () => {
+    if (!dsa?.id || resendingConsent) return;
+    setResendingConsent(true);
+    try {
+      const res = (await adminApi.resendDsaVerificationEmail(dsa.id)) as {
+        message?: string;
+      };
+      toast({
+        title: "Consent Email Sent",
+        description:
+          res?.message ||
+          `Consent & email verification link sent to ${dsa.email || "applicant"}.`,
+        variant: "success",
+      });
+    } catch (err: unknown) {
+      const apiErr = err as { data?: { message?: string }; message?: string };
+      toast({
+        title: "Failed to Resend Email",
+        description:
+          apiErr?.data?.message ||
+          apiErr?.message ||
+          "Could not resend consent verification email.",
+        variant: "destructive",
+      });
+    } finally {
+      setResendingConsent(false);
+    }
+  };
 
   const handleResendActivationEmail = () => {
     // Activation credentials are dispatched by the backend automatically
@@ -6228,6 +6258,13 @@ const resolveStageStatus = (
     hasCheckerGeneratedReport && Boolean(ddlReportDoc) && !isDdlReportVerified;
 
   const getWorkflowBlockReason = (): string | null => {
+    if (
+      !dsa?.email_verified_at &&
+      dsa?.onboarding_status !== "REJECTED" &&
+      dsa?.onboarding_status !== "APPROVED"
+    ) {
+      return "Applicant Email Consent Pending: The DSA application cannot be submitted until the applicant gives consent and verifies their email address.";
+    }
     if (isMakerLevel) {
       if (!isVisitReportUploaded) {
         return "Physical Visit Report is required. Please upload the Physical Visit Report in the Documents tab before submitting to Checker.";
@@ -11255,6 +11292,45 @@ const resolveStageStatus = (
                       </div>
                     </div>
                   </div>
+
+                  {!dsa?.email_verified_at &&
+                    dsa?.onboarding_status !== "REJECTED" &&
+                    dsa?.onboarding_status !== "APPROVED" && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div className="flex items-start gap-2.5 text-xs text-amber-900">
+                          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                          <div>
+                            <p className="font-semibold text-amber-950">
+                              Applicant Email &amp; Consent Verification Pending
+                            </p>
+                            <p className="text-amber-800 mt-0.5">
+                              Submission across all approval stages is locked until the applicant accepts the consent declarations and verifies{" "}
+                              <span className="font-semibold">{dsa?.email || "their registered email"}</span>.
+                            </p>
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={resendingConsent}
+                          onClick={handleResendConsentEmail}
+                          className="shrink-0 h-8 text-xs font-semibold border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+                        >
+                          {resendingConsent ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                              Sending...
+                            </>
+                          ) : (
+                            <>
+                              <Mail className="h-3.5 w-3.5 mr-1.5" />
+                              Resend Consent Email
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    )}
 
                   <div className="space-y-3 min-w-0">
                     {[
