@@ -38,9 +38,10 @@ import {
 import { adminApi } from "@/apis/admin";
 import { authService } from "@/services/authService";
 import { useMockStore } from "@/lib/store";
-import { getActiveBranchCode, getUserBranchScopeSync } from "@/lib/branch-scope";
+import { getActiveBranchCode, getUserBranchScopeSync, setActiveBranchCode } from "@/lib/branch-scope";
+import type { DsaOnboardingDraft, DsaOnboardingDraftSavePayload } from "@/types/dsa";
 import { useToast } from "@/components/ui/toast";
-import { Button, Card, CardContent, DatePicker, Input, Label, Select } from "@/components/ui/primitives";
+import { Button, Card, CardContent, DatePicker, Input, Label, Modal, Select } from "@/components/ui/primitives";
 import { cn, formatDate, generateDsaId } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
 
@@ -70,6 +71,30 @@ interface Stakeholder {
   name_locked?: boolean;
   dob_locked?: boolean;
 }
+
+interface AssociateConcern {
+  associate_name: string;
+  associate_address: string;
+  associate_constitution: string;
+  associate_nature_of_business: string;
+}
+
+const createEmptyAssociateConcern = (): AssociateConcern => ({
+  associate_name: "",
+  associate_address: "",
+  associate_constitution: "",
+  associate_nature_of_business: "",
+});
+
+const CONSTITUTION_OPTIONS = [
+  { value: "Proprietorship", label: "Proprietorship / Sole Proprietorship" },
+  { value: "Partnership", label: "Partnership Firm" },
+  { value: "LLP", label: "Limited Liability Partnership (LLP)" },
+  { value: "Pvt Ltd", label: "Private Limited Company" },
+  { value: "Public Ltd", label: "Public Limited Company" },
+  { value: "Trust", label: "Trust" },
+  { value: "Co-op Society", label: "Co-operative Society" },
+];
 
 interface DocDef {
   type: string;
@@ -335,6 +360,26 @@ function CheckboxDropdown({
 }
 
 const getDraftKey = (mode: string) => `cosmos_dsa_onboarding_v2_${mode}`;
+const SELF_DRAFT_TOKEN_KEY = "cosmos_self_onboarding_draft_token";
+
+function generateSelfDraftToken(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+  }
+  return `selfdraft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
+}
+
+function getDraftStepLabel(stepNum: number, type: string): string {
+  const labels: Record<number, string> = {
+    1: "DSA Type & Identity",
+    2: "Address & Premises",
+    3: "Bank Details",
+    4: type === "ENTITY" ? "Entity Stakeholders" : "References",
+    5: "Document Uploads",
+    6: "Review & Submit",
+  };
+  return labels[stepNum] || "In Progress";
+}
 
 /** Completed years from an ISO (YYYY-MM-DD) DOB. Blank when DOB is missing/invalid. */
 export function ageFromIsoDob(iso: string): string {
@@ -555,6 +600,42 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submittedDsa, setSubmittedDsa] = useState<any | null>(null);
   const [createdDsaId, setCreatedDsaId] = useState<number | string | null>(null);
+  const [activeDraftId, setActiveDraftId] = useState<number | null>(null);
+  const [draftLoading, setDraftLoading] = useState<boolean>(false);
+  const [draftStatus, setDraftStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [selfView, setSelfView] = useState<"form" | "draft">("form");
+  const [selfDraft, setSelfDraft] = useState<DsaOnboardingDraft | null>(null);
+  const [selfDraftActive, setSelfDraftActive] = useState<boolean>(mode !== "self");
+  const [deleteSelfDraftOpen, setDeleteSelfDraftOpen] = useState<boolean>(false);
+  const [deletingSelfDraft, setDeletingSelfDraft] = useState<boolean>(false);
+
+  const activeDraftIdRef = useRef<number | null>(null);
+  const selfDraftTokenRef = useRef<string | null>(null);
+  const selfDraftExistsRef = useRef<boolean>(false);
+  const selfDraftActiveRef = useRef<boolean>(mode !== "self");
+  const draftHydratedRef = useRef<boolean>(false);
+  const draftSaveInFlightRef = useRef<boolean>(false);
+  const pendingDraftSaveRef = useRef<DsaOnboardingDraftSavePayload | null>(null);
+  const lastSavedDraftJsonRef = useRef<string>("");
+  const submittedDsaRef = useRef<boolean>(false);
+  const prevStepRef = useRef<number>(1);
+  const resumedDraftBranchRef = useRef<{ branchId?: number | null; branchCode?: string | null } | null>(null);
+
+  useEffect(() => {
+    activeDraftIdRef.current = activeDraftId;
+  }, [activeDraftId]);
+
+  useEffect(() => {
+    selfDraftExistsRef.current = Boolean(selfDraft);
+  }, [selfDraft]);
+
+  useEffect(() => {
+    selfDraftActiveRef.current = selfDraftActive;
+  }, [selfDraftActive]);
+
+  useEffect(() => {
+    submittedDsaRef.current = Boolean(submittedDsa);
+  }, [submittedDsa]);
 
   // Self-Onboarding OTP verification state
   const [otpSent, setOtpSent] = useState<boolean>(false);
@@ -605,6 +686,11 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       pinCode: "",
     },
   ]);
+  const [associateConcerns, setAssociateConcerns] = useState<AssociateConcern[]>([
+    createEmptyAssociateConcern(),
+  ]);
+  const [establishmentYear, setEstablishmentYear] = useState<string>("");
+  const [keyPersonDetails, setKeyPersonDetails] = useState<string>("");
 
   // Common Identity / Contact
   const [pan, setPan] = useState<string>("");
@@ -1103,165 +1189,372 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     }
   }, [firstName, lastName, dsaType]);
 
-  // Restore draft state from sessionStorage or localStorage
+  // Ensure top-bar branch scope matches resumed backend draft once branch list loads
+  useEffect(() => {
+    if (mode !== "branch" || branches.length === 0 || !resumedDraftBranchRef.current) return;
+    const { branchId: targetId, branchCode: targetCode } = resumedDraftBranchRef.current;
+    const matched = branches.find(
+      (b: any) =>
+        (targetId != null && String(b.id ?? b.branch_id) === String(targetId)) ||
+        (targetCode && String(b.branch_code || "").trim().toUpperCase() === targetCode.trim().toUpperCase())
+    );
+    if (matched?.branch_code) {
+      setActiveBranchCode(String(matched.branch_code));
+      resumedDraftBranchRef.current = null;
+    }
+  }, [mode, branches]);
+
+  // Helper to apply draft fields from either backend draft or local session draft
+  const applyDraftPayload = useCallback((data: Record<string, any>) => {
+    if (!data || typeof data !== "object") return;
+    if (data.submittedDsa) {
+      setSubmittedDsa(data.submittedDsa);
+      return;
+    }
+    if (data.createdDsaId) setCreatedDsaId(data.createdDsaId);
+    if (data.step) setStep(data.step);
+    if (data.dsaType) setDsaType(data.dsaType);
+    if (data.branchId && mode === "self") setBranchId(data.branchId);
+    if (data.otpSent !== undefined) setOtpSent(Boolean(data.otpSent));
+    if (data.otpVerified !== undefined) setOtpVerified(Boolean(data.otpVerified));
+    if (data.uploadedDocs) setUploadedDocs(parseUploadedDocs(data.uploadedDocs));
+    if (Array.isArray(data.extraItrYears)) {
+      const years = [...data.extraItrYears];
+      if (data.uploadedDocs?.itr_year_2 && !years.includes(2)) years.push(2);
+      setExtraItrYears(years.sort((a, b) => a - b));
+    } else if (data.extraItrYears === undefined) {
+      setExtraItrYears([2]);
+    }
+    if (data.itrFinancialYears && typeof data.itrFinancialYears === "object") setItrFinancialYears(data.itrFinancialYears);
+    if (data.applicantTitle !== undefined) setApplicantTitle(data.applicantTitle);
+    if (data.firstName !== undefined) setFirstName(data.firstName);
+    if (data.middleName !== undefined) setMiddleName(data.middleName);
+    if (data.lastName !== undefined) setLastName(data.lastName);
+    if (data.dateOfBirth !== undefined) {
+      setDateOfBirth(data.dateOfBirth);
+      if (data.dateOfBirth) {
+        const parts = data.dateOfBirth.split("-");
+        if (parts.length === 3) setDisplayDob(`${parts[2]}/${parts[1]}/${parts[0]}`);
+      }
+    }
+    if (data.age !== undefined) setAge(String(data.age));
+    if (data.aadhaarNo !== undefined) setAadhaarNo(data.aadhaarNo);
+    if (data.educationQualification !== undefined) setEducationQualification(data.educationQualification);
+    if (data.entityName !== undefined) setEntityName(data.entityName);
+    if (data.constitution !== undefined) setConstitution(data.constitution);
+    if (data.natureOfBusiness !== undefined) setNatureOfBusiness(data.natureOfBusiness);
+    if (data.stakeholders) {
+      setStakeholders(
+        data.stakeholders.map((s: any) => ({
+          ...s,
+          date_of_birth: s.date_of_birth || s.dateOfBirth || s.dob || "",
+        }))
+      );
+    }
+    if (Array.isArray(data.associateConcerns)) {
+      setAssociateConcerns(
+        data.associateConcerns.length > 0
+          ? data.associateConcerns.map((ac: any) => ({
+              associate_name: ac.associate_name || "",
+              associate_address: ac.associate_address || "",
+              associate_constitution: ac.associate_constitution || "",
+              associate_nature_of_business: ac.associate_nature_of_business || "",
+            }))
+          : [createEmptyAssociateConcern()]
+      );
+    }
+    if (data.establishmentYear !== undefined) setEstablishmentYear(String(data.establishmentYear ?? ""));
+    if (data.keyPersonDetails !== undefined) setKeyPersonDetails(String(data.keyPersonDetails ?? ""));
+    if (data.pan !== undefined) setPan(data.pan);
+    if (data.panVerified !== undefined) setPanVerified(Boolean(data.panVerified));
+    if (data.panVerificationData !== undefined) setPanVerificationData(data.panVerificationData);
+
+    const restoredSelfEmail = data.selfEmail || (mode === "self" && data.email ? data.email : "");
+    if (restoredSelfEmail) setSelfEmail(restoredSelfEmail);
+
+    if (data.email !== undefined) {
+      setEmail(data.email);
+    } else if (data.panVerificationData?.email) {
+      setEmail(String(data.panVerificationData.email).trim());
+    }
+    if (data.mobile !== undefined) setMobile(data.mobile);
+    if (data.contactPerson !== undefined) setContactPerson(data.contactPerson);
+    if (data.gstApplicable !== undefined) setGstApplicable(data.gstApplicable);
+    if (data.gstNumber !== undefined) setGstNumber(data.gstNumber);
+    if (data.shopActNumber !== undefined) setShopActNumber(data.shopActNumber);
+    if (data.udyamNumber !== undefined) setUdyamNumber(data.udyamNumber);
+    if (data.experienceYears !== undefined) {
+      setExperienceYears(String(data.experienceYears));
+    } else if (data.hasExperience !== undefined) {
+      setExperienceYears(data.hasExperience ? "1" : "0");
+    }
+    if (data.priorExperienceDetails !== undefined) setPriorExperienceDetails(data.priorExperienceDetails);
+    if (Array.isArray(data.selectedLicenses)) {
+      if (data.selectedLicenses.includes("GST")) {
+        setGstApplicable(true);
+      }
+      setSelectedLicenses(
+        data.selectedLicenses
+          .map((k: string) => {
+            if (k === "SHOP_ACT_LICENSE") return "SHOP_ACT";
+            if (k === "UDYAM_REGISTRATION") return "UDYAM";
+            return k;
+          })
+          .filter((k: string) => ["SHOP_ACT", "UDYAM"].includes(k))
+      );
+    } else if (data.hasLicense !== undefined) {
+      setSelectedLicenses(data.hasLicense ? ["SHOP_ACT"] : []);
+    }
+    if (data.address !== undefined) setAddress(data.address);
+    if (data.city !== undefined) setCity(data.city);
+    if (data.stateName !== undefined) setStateName(data.stateName);
+    if (data.pincode !== undefined) setPincode(data.pincode);
+    if (data.isOfficeSameAsResidence !== undefined) {
+      setIsOfficeSameAsResidence(data.isOfficeSameAsResidence);
+    } else if (data.hasCurrentAddress !== undefined) {
+      setIsOfficeSameAsResidence(!data.hasCurrentAddress);
+    }
+    if (data.officeAddress !== undefined) setOfficeAddress(data.officeAddress);
+    else if (data.currentAddress !== undefined) setOfficeAddress(data.currentAddress);
+    if (data.officeCity !== undefined) setOfficeCity(data.officeCity);
+    else if (data.currentCity !== undefined) setOfficeCity(data.currentCity);
+    if (data.officeStateName !== undefined) setOfficeStateName(data.officeStateName);
+    else if (data.currentStateName !== undefined) setOfficeStateName(data.currentStateName);
+    if (data.officePincode !== undefined) setOfficePincode(data.officePincode);
+    else if (data.currentPincode !== undefined) setOfficePincode(data.currentPincode);
+    if (data.dsaType === "ENTITY") {
+      const effOfficeAddr = data.officeAddress || data.address || "";
+      const effOfficeCity = data.officeCity || data.city || "";
+      const effOfficeState = data.officeStateName || data.stateName || "";
+      const effOfficePin = data.officePincode || data.pincode || "";
+      if (effOfficeAddr) {
+        setOfficeAddress(effOfficeAddr);
+        setAddress(effOfficeAddr);
+      }
+      if (effOfficeCity) {
+        setOfficeCity(effOfficeCity);
+        setCity(effOfficeCity);
+      }
+      if (effOfficeState) {
+        setOfficeStateName(effOfficeState);
+        setStateName(effOfficeState);
+      }
+      if (effOfficePin) {
+        setOfficePincode(effOfficePin);
+        setPincode(effOfficePin);
+      }
+      setIsOfficeSameAsResidence(false);
+    }
+    if (data.businessPremisesOwnership !== undefined) setBusinessPremisesOwnership(data.businessPremisesOwnership);
+    if (data.bankName !== undefined) setBankName(data.bankName);
+    if (data.accountName !== undefined) setAccountName(data.accountName);
+    if (data.accountNumber !== undefined) setAccountNumber(data.accountNumber);
+    if (data.confirmAccountNumber !== undefined) setConfirmAccountNumber(data.confirmAccountNumber);
+    if (data.accountType !== undefined) setAccountType(data.accountType);
+    if (data.ifsc !== undefined) setIfsc(data.ifsc);
+    if (data.lastFinancialYear !== undefined) setLastFinancialYear(data.lastFinancialYear);
+    if (data.lastFyNetSales !== undefined) setLastFyNetSales(String(data.lastFyNetSales));
+    if (data.lastFyNetProfitAfterTax !== undefined) setLastFyNetProfitAfterTax(String(data.lastFyNetProfitAfterTax));
+    if (Array.isArray(data.otherBanksExperience) && data.otherBanksExperience.length > 0) {
+      setOtherBanksExperience(data.otherBanksExperience);
+    }
+    if (data.reference1Name !== undefined) setReference1Name(data.reference1Name);
+    if (data.reference1Contact !== undefined) setReference1Contact(data.reference1Contact);
+    if (data.reference2Name !== undefined) setReference2Name(data.reference2Name);
+    if (data.reference2Contact !== undefined) setReference2Contact(data.reference2Contact);
+    if (data.visitReportRemarks !== undefined) setVisitReportRemarks(data.visitReportRemarks);
+    if (data.declarationAgreed !== undefined) setDeclarationAgreed(data.declarationAgreed);
+  }, [mode]);
+
+  // Restore draft state: backend ?draftId= in branch mode, single-draft backend in self mode
   useEffect(() => {
     if (typeof window === "undefined") return;
-    try {
-      const saved = sessionStorage.getItem(getDraftKey(mode)) || localStorage.getItem(getDraftKey(mode));
-      if (saved) {
-        const data = JSON.parse(saved);
-        if (data.submittedDsa) {
-          setSubmittedDsa(data.submittedDsa);
+
+    if (mode === "branch") {
+      const params = new URLSearchParams(window.location.search);
+      const queryDraftId = params.get("draftId");
+      if (!queryDraftId || !/^\d+$/.test(queryDraftId)) {
+        draftHydratedRef.current = true;
+        return;
+      }
+
+      let active = true;
+      draftHydratedRef.current = false;
+      setDraftLoading(true);
+      adminApi
+        .getDsaDraft(Number(queryDraftId))
+        .then((res) => {
+          if (!active) return;
+          const draft = res?.data;
+          if (!draft) {
+            throw new Error("Draft application not found.");
+          }
+          setActiveDraftId(draft.id);
+          activeDraftIdRef.current = draft.id;
+          if (draft.branch_code) {
+            setActiveBranchCode(draft.branch_code);
+          }
+          resumedDraftBranchRef.current = {
+            branchId: draft.branch_id,
+            branchCode: draft.branch_code ?? null,
+          };
+          const payload: Record<string, any> = {
+            ...(draft.payload || {}),
+            dsaType: draft.payload?.dsaType || draft.dsa_type,
+            step: draft.payload?.step || draft.current_step,
+            branchId: draft.payload?.branchId || String(draft.branch_id),
+          };
+          applyDraftPayload(payload);
+          prevStepRef.current = Number(payload.step || 1);
+          const applicantNamePreview =
+            (payload.dsaType === "ENTITY"
+              ? payload.entityName
+              : [payload.applicantTitle, payload.firstName, payload.middleName, payload.lastName]
+                  .filter(Boolean)
+                  .join(" ")) || null;
+          lastSavedDraftJsonRef.current = JSON.stringify({
+            branch_id: draft.branch_id,
+            dsa_type: payload.dsaType || "INDIVIDUAL",
+            current_step: Number(payload.step || 1),
+            applicant_name: applicantNamePreview,
+            pan: (payload.pan || "").trim().toUpperCase() || null,
+            mobile: (payload.mobile || "").trim() || null,
+            email: (payload.email || payload.selfEmail || "").trim() || null,
+            payload,
+          });
+          setDraftStatus("saved");
+        })
+        .catch((err: any) => {
+          if (!active) return;
+          toast({
+            title: "Unable to Load Draft",
+            description: err?.data?.message || err?.message || "Draft application could not be loaded or accessed.",
+            variant: "destructive",
+          });
+        })
+        .finally(() => {
+          if (active) {
+            draftHydratedRef.current = true;
+            setDraftLoading(false);
+          }
+        });
+
+      return () => {
+        active = false;
+      };
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const shouldAutoResume = params.get("resumeDraft") === "1";
+    const storedToken = localStorage.getItem(SELF_DRAFT_TOKEN_KEY);
+
+    if (!storedToken) {
+      selfDraftTokenRef.current = null;
+      selfDraftExistsRef.current = false;
+      selfDraftActiveRef.current = true;
+      setSelfDraft(null);
+      setSelfDraftActive(true);
+      draftHydratedRef.current = true;
+      return;
+    }
+
+    let active = true;
+    selfDraftTokenRef.current = storedToken;
+    draftHydratedRef.current = false;
+    setDraftLoading(true);
+    adminApi
+      .getSelfDsaDraft(storedToken)
+      .then((res) => {
+        if (!active) return;
+        const draft = res?.data ?? null;
+        if (!draft) {
+          localStorage.removeItem(SELF_DRAFT_TOKEN_KEY);
+          selfDraftTokenRef.current = null;
+          selfDraftExistsRef.current = false;
+          selfDraftActiveRef.current = true;
+          setSelfDraft(null);
+          setSelfDraftActive(true);
           return;
         }
-        if (data.createdDsaId) setCreatedDsaId(data.createdDsaId);
-        if (data.step) setStep(data.step);
-        if (data.dsaType) setDsaType(data.dsaType);
-        if (data.branchId && mode === "self") setBranchId(data.branchId);
-        if (data.otpSent !== undefined) setOtpSent(Boolean(data.otpSent));
-        if (data.otpVerified !== undefined) setOtpVerified(Boolean(data.otpVerified));
-        if (data.uploadedDocs) setUploadedDocs(parseUploadedDocs(data.uploadedDocs));
-        if (Array.isArray(data.extraItrYears)) {
-          const years = [...data.extraItrYears];
-          if (data.uploadedDocs?.itr_year_2 && !years.includes(2)) years.push(2);
-          setExtraItrYears(years.sort((a, b) => a - b));
-        } else if (data.extraItrYears === undefined) {
-          setExtraItrYears([2]);
-        }
-        if (data.itrFinancialYears && typeof data.itrFinancialYears === "object") setItrFinancialYears(data.itrFinancialYears);
-        if (data.applicantTitle !== undefined) setApplicantTitle(data.applicantTitle);
-        if (data.firstName !== undefined) setFirstName(data.firstName);
-        if (data.middleName !== undefined) setMiddleName(data.middleName);
-        if (data.lastName !== undefined) setLastName(data.lastName);
-        if (data.dateOfBirth !== undefined) {
-          setDateOfBirth(data.dateOfBirth);
-          if (data.dateOfBirth) {
-            const parts = data.dateOfBirth.split("-");
-            if (parts.length === 3) setDisplayDob(`${parts[2]}/${parts[1]}/${parts[0]}`);
-          }
-        }
-        if (data.aadhaarNo !== undefined) setAadhaarNo(data.aadhaarNo);
-        if (data.educationQualification !== undefined) setEducationQualification(data.educationQualification);
-        if (data.entityName !== undefined) setEntityName(data.entityName);
-        if (data.constitution !== undefined) setConstitution(data.constitution);
-        if (data.natureOfBusiness !== undefined) setNatureOfBusiness(data.natureOfBusiness);
-        if (data.stakeholders) {
-          setStakeholders(
-            data.stakeholders.map((s: any) => ({
-              ...s,
-              date_of_birth: s.date_of_birth || s.dateOfBirth || s.dob || "",
-            }))
-          );
-        }
-        if (data.pan !== undefined) setPan(data.pan);
-        if (data.panVerified !== undefined) setPanVerified(Boolean(data.panVerified));
-        if (data.panVerificationData !== undefined) setPanVerificationData(data.panVerificationData);
 
-        const restoredSelfEmail = data.selfEmail || (mode === "self" && data.email ? data.email : "");
-        if (restoredSelfEmail) setSelfEmail(restoredSelfEmail);
+        selfDraftExistsRef.current = true;
+        setSelfDraft(draft);
 
-        // Restore email cleanly from draft if present, otherwise fallback to PAN verified email
-        if (data.email !== undefined) {
-          setEmail(data.email);
-        } else if (data.panVerificationData?.email) {
-          setEmail(String(data.panVerificationData.email).trim());
+        if (shouldAutoResume) {
+          const payload: Record<string, any> = {
+            ...(draft.payload || {}),
+            dsaType: draft.payload?.dsaType || draft.dsa_type,
+            step: draft.payload?.step || draft.current_step,
+            branchId: draft.payload?.branchId || (draft.branch_id ? String(draft.branch_id) : ""),
+          };
+          applyDraftPayload(payload);
+          prevStepRef.current = Number(payload.step || 1);
+          const applicantNamePreview =
+            (payload.dsaType === "ENTITY"
+              ? payload.entityName
+              : [payload.applicantTitle, payload.firstName, payload.middleName, payload.lastName]
+                  .filter(Boolean)
+                  .join(" ")) || null;
+          lastSavedDraftJsonRef.current = JSON.stringify({
+            draft_token: storedToken,
+            branch_id: draft.branch_id ?? null,
+            dsa_type: payload.dsaType || "INDIVIDUAL",
+            current_step: Number(payload.step || 1),
+            applicant_name: applicantNamePreview,
+            pan: (payload.pan || "").trim().toUpperCase() || null,
+            mobile: (payload.mobile || "").trim() || null,
+            email: (payload.email || payload.selfEmail || "").trim() || null,
+            payload,
+          });
+          selfDraftActiveRef.current = true;
+          setSelfDraftActive(true);
+          setDraftStatus("saved");
+        } else {
+          selfDraftActiveRef.current = false;
+          setSelfDraftActive(false);
         }
-        if (data.mobile !== undefined) setMobile(data.mobile);
-        if (data.contactPerson !== undefined) setContactPerson(data.contactPerson);
-        if (data.gstApplicable !== undefined) setGstApplicable(data.gstApplicable);
-        if (data.gstNumber !== undefined) setGstNumber(data.gstNumber);
-        if (data.shopActNumber !== undefined) setShopActNumber(data.shopActNumber);
-        if (data.udyamNumber !== undefined) setUdyamNumber(data.udyamNumber);
-        if (data.experienceYears !== undefined) {
-          setExperienceYears(String(data.experienceYears));
-        } else if (data.hasExperience !== undefined) {
-          setExperienceYears(data.hasExperience ? "1" : "0");
+      })
+      .catch(() => {
+        if (!active) return;
+        selfDraftActiveRef.current = true;
+        setSelfDraftActive(true);
+      })
+      .finally(() => {
+        if (active) {
+          draftHydratedRef.current = true;
+          setDraftLoading(false);
         }
-        if (data.priorExperienceDetails !== undefined) setPriorExperienceDetails(data.priorExperienceDetails);
-        if (Array.isArray(data.selectedLicenses)) {
-          if (data.selectedLicenses.includes("GST")) {
-            setGstApplicable(true);
-          }
-          setSelectedLicenses(
-            data.selectedLicenses
-              .map((k: string) => {
-                if (k === "SHOP_ACT_LICENSE") return "SHOP_ACT";
-                if (k === "UDYAM_REGISTRATION") return "UDYAM";
-                return k;
-              })
-              .filter((k: string) => ["SHOP_ACT", "UDYAM"].includes(k))
-          );
-        } else if (data.hasLicense !== undefined) {
-          setSelectedLicenses(data.hasLicense ? ["SHOP_ACT"] : []);
-        }
-        if (data.address !== undefined) setAddress(data.address);
-        if (data.city !== undefined) setCity(data.city);
-        if (data.stateName !== undefined) setStateName(data.stateName);
-        if (data.pincode !== undefined) setPincode(data.pincode);
-        if (data.isOfficeSameAsResidence !== undefined) {
-          setIsOfficeSameAsResidence(data.isOfficeSameAsResidence);
-        } else if (data.hasCurrentAddress !== undefined) {
-          setIsOfficeSameAsResidence(!data.hasCurrentAddress);
-        }
-        if (data.officeAddress !== undefined) setOfficeAddress(data.officeAddress);
-        else if (data.currentAddress !== undefined) setOfficeAddress(data.currentAddress);
-        if (data.officeCity !== undefined) setOfficeCity(data.officeCity);
-        else if (data.currentCity !== undefined) setOfficeCity(data.currentCity);
-        if (data.officeStateName !== undefined) setOfficeStateName(data.officeStateName);
-        else if (data.currentStateName !== undefined) setOfficeStateName(data.currentStateName);
-        if (data.officePincode !== undefined) setOfficePincode(data.officePincode);
-        else if (data.currentPincode !== undefined) setOfficePincode(data.currentPincode);
-        if (data.dsaType === "ENTITY") {
-          const effOfficeAddr = data.officeAddress || data.address || "";
-          const effOfficeCity = data.officeCity || data.city || "";
-          const effOfficeState = data.officeStateName || data.stateName || "";
-          const effOfficePin = data.officePincode || data.pincode || "";
-          if (effOfficeAddr) {
-            setOfficeAddress(effOfficeAddr);
-            setAddress(effOfficeAddr);
-          }
-          if (effOfficeCity) {
-            setOfficeCity(effOfficeCity);
-            setCity(effOfficeCity);
-          }
-          if (effOfficeState) {
-            setOfficeStateName(effOfficeState);
-            setStateName(effOfficeState);
-          }
-          if (effOfficePin) {
-            setOfficePincode(effOfficePin);
-            setPincode(effOfficePin);
-          }
-          setIsOfficeSameAsResidence(false);
-        }
-        if (data.businessPremisesOwnership !== undefined) setBusinessPremisesOwnership(data.businessPremisesOwnership);
-        if (data.bankName !== undefined) setBankName(data.bankName);
-        if (data.accountName !== undefined) setAccountName(data.accountName);
-        if (data.accountNumber !== undefined) setAccountNumber(data.accountNumber);
-        if (data.confirmAccountNumber !== undefined) setConfirmAccountNumber(data.confirmAccountNumber);
-        if (data.accountType !== undefined) setAccountType(data.accountType);
-        if (data.ifsc !== undefined) setIfsc(data.ifsc);
-        if (data.lastFinancialYear !== undefined) setLastFinancialYear(data.lastFinancialYear);
-        if (data.lastFyNetSales !== undefined) setLastFyNetSales(String(data.lastFyNetSales));
-        if (data.lastFyNetProfitAfterTax !== undefined) setLastFyNetProfitAfterTax(String(data.lastFyNetProfitAfterTax));
-        if (Array.isArray(data.otherBanksExperience) && data.otherBanksExperience.length > 0) {
-          setOtherBanksExperience(data.otherBanksExperience);
-        }
-        if (data.reference1Name !== undefined) setReference1Name(data.reference1Name);
-        if (data.reference1Contact !== undefined) setReference1Contact(data.reference1Contact);
-        if (data.reference2Name !== undefined) setReference2Name(data.reference2Name);
-        if (data.reference2Contact !== undefined) setReference2Contact(data.reference2Contact);
-        if (data.visitReportRemarks !== undefined) setVisitReportRemarks(data.visitReportRemarks);
-        if (data.declarationAgreed !== undefined) setDeclarationAgreed(data.declarationAgreed);
-      }
-    } catch (e) {
-      console.warn("Failed to load onboarding draft:", e);
-    }
-  }, [mode]);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [mode, applyDraftPayload, toast]);
 
   const clearDraft = () => {
     setCreatedDsaId(null);
+    setActiveDraftId(null);
+    activeDraftIdRef.current = null;
+    pendingDraftSaveRef.current = null;
+    lastSavedDraftJsonRef.current = "";
+    setDraftStatus("idle");
     if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has("draftId") || url.searchParams.has("resumeDraft")) {
+          url.searchParams.delete("draftId");
+          url.searchParams.delete("resumeDraft");
+          window.history.replaceState(null, "", url.toString());
+        }
+      } catch {}
+      if (mode === "self") {
+        localStorage.removeItem(SELF_DRAFT_TOKEN_KEY);
+        selfDraftTokenRef.current = null;
+        selfDraftExistsRef.current = false;
+        setSelfDraft(null);
+        selfDraftActiveRef.current = true;
+        setSelfDraftActive(true);
+      }
       const key = getDraftKey(mode);
       try {
         localStorage.removeItem(key);
@@ -1272,17 +1565,11 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     }
   };
 
-  const handleSwitchDsaType = (newType: DsaType) => {
-    if (newType === dsaType) return;
-
-    // Reset step to 1 and update type
+  const resetFormFields = (targetType: DsaType = "INDIVIDUAL") => {
     setStep(1);
-    setDsaType(newType);
+    prevStepRef.current = 1;
+    setDsaType(targetType);
 
-    // Clear saved draft to avoid cross-contamination
-    clearDraft();
-
-    // Reset OTP verification state
     if (mode === "self") {
       setBranchId(branches.length > 0 ? String(branches[0].id ?? branches[0].branch_id ?? "") : "");
       setOtpSent(false);
@@ -1297,25 +1584,23 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       setOtpVerified(true);
     }
 
-    // Reset PAN & Identity state
     setPan("");
     setIsVerifyingPan(false);
     setPanVerified(false);
     setPanVerificationData(null);
     setVerifyingStakeholderIdx(null);
 
-    // Reset Individual Fields
     setApplicantTitle("");
     setFirstName("");
     setMiddleName("");
     setLastName("");
     setDateOfBirth("");
     setDisplayDob("");
+    setAge("");
     setAadhaarNo("");
     setIsAadhaarFocused(false);
     setEducationQualification("");
 
-    // Reset Entity Fields
     setEntityName("");
     setConstitution("");
     setNatureOfBusiness("");
@@ -1323,14 +1608,17 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       {
         stakeholder_type: "",
         name: "",
+        gender: "",
         mobile_no: "",
         pan: "",
         aadhaar: "",
         din_dpin_no: "",
       },
     ]);
+    setAssociateConcerns([createEmptyAssociateConcern()]);
+    setEstablishmentYear("");
+    setKeyPersonDetails("");
 
-    // Reset Common Contact & Business Fields
     setEmail("");
     setMobile("");
     setContactPerson("");
@@ -1342,19 +1630,17 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     setPriorExperienceDetails("");
     setSelectedLicenses([]);
 
-    // Reset Address Details
     setAddress("");
     setCity("");
     setStateName("");
     setPincode("");
-    setIsOfficeSameAsResidence(newType === "INDIVIDUAL");
+    setIsOfficeSameAsResidence(targetType === "INDIVIDUAL");
     setOfficeAddress("");
     setOfficeCity("");
     setOfficeStateName("");
     setOfficePincode("");
     setBusinessPremisesOwnership("");
 
-    // Reset Banking Details
     setBankName("");
     setAccountName("");
     setAccountNumber("");
@@ -1374,13 +1660,11 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       avg_disbursed_proposals_per_month: "",
     }]);
 
-    // Reset References
     setReference1Name("");
     setReference1Contact("");
     setReference2Name("");
     setReference2Contact("");
 
-    // Reset Documents & Declaration
     setUploadedDocs({});
     setShowAadhaarBack(false);
     setExtraItrYears([2]);
@@ -1402,6 +1686,94 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     setDeclarationAgreed(false);
     setCreatedDsaId(null);
     setSubmittedDsa(null);
+  };
+
+  const handleResumeSelfDraft = () => {
+    if (!selfDraft) return;
+    const payload: Record<string, any> = {
+      ...(selfDraft.payload || {}),
+      dsaType: selfDraft.payload?.dsaType || selfDraft.dsa_type,
+      step: selfDraft.payload?.step || selfDraft.current_step,
+      branchId: selfDraft.payload?.branchId || (selfDraft.branch_id ? String(selfDraft.branch_id) : ""),
+    };
+    applyDraftPayload(payload);
+    prevStepRef.current = Number(payload.step || 1);
+    const token = selfDraftTokenRef.current || localStorage.getItem(SELF_DRAFT_TOKEN_KEY) || "";
+    if (token) {
+      selfDraftTokenRef.current = token;
+      const applicantNamePreview =
+        (payload.dsaType === "ENTITY"
+          ? payload.entityName
+          : [payload.applicantTitle, payload.firstName, payload.middleName, payload.lastName]
+              .filter(Boolean)
+              .join(" ")) || null;
+      lastSavedDraftJsonRef.current = JSON.stringify({
+        draft_token: token,
+        branch_id: selfDraft.branch_id ?? null,
+        dsa_type: payload.dsaType || "INDIVIDUAL",
+        current_step: Number(payload.step || 1),
+        applicant_name: applicantNamePreview,
+        pan: (payload.pan || "").trim().toUpperCase() || null,
+        mobile: (payload.mobile || "").trim() || null,
+        email: (payload.email || payload.selfEmail || "").trim() || null,
+        payload,
+      });
+    }
+    selfDraftActiveRef.current = true;
+    setSelfDraftActive(true);
+    setDraftStatus("saved");
+    setSelfView("form");
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("resumeDraft", "1");
+        window.history.replaceState(null, "", url.toString());
+      } catch {}
+    }
+    toast({
+      title: "Draft Resumed",
+      description: `Continuing from Step ${payload.step || 1}: ${getDraftStepLabel(Number(payload.step || 1), String(payload.dsaType || "INDIVIDUAL"))}`,
+      variant: "info",
+    });
+  };
+
+  const handleConfirmDeleteSelfDraft = async () => {
+    const token = selfDraftTokenRef.current || (typeof window !== "undefined" ? localStorage.getItem(SELF_DRAFT_TOKEN_KEY) : null);
+    setDeletingSelfDraft(true);
+    try {
+      if (token) {
+        try {
+          await adminApi.deleteSelfDsaDraft(token);
+        } catch (err: any) {
+          if (err?.status !== 404) {
+            throw err;
+          }
+        }
+      }
+      submittedDsaRef.current = false;
+      clearDraft();
+      resetFormFields("INDIVIDUAL");
+      setDeleteSelfDraftOpen(false);
+      setSelfView("form");
+      toast({
+        title: "Draft Deleted Permanently",
+        description: "Your saved self-onboarding draft has been permanently removed.",
+        variant: "success",
+      });
+    } catch (err: any) {
+      toast({
+        title: "Failed to Delete Draft",
+        description: err?.data?.message || err?.message || "Could not delete the onboarding draft.",
+        variant: "destructive",
+      });
+    } finally {
+      setDeletingSelfDraft(false);
+    }
+  };
+
+  const handleSwitchDsaType = (newType: DsaType) => {
+    if (newType === dsaType) return;
+    resetFormFields(newType);
 
     toast({
       title: `${newType === "INDIVIDUAL" ? "Individual" : "Entity"} DSA Selected`,
@@ -1410,113 +1782,251 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     });
   };
 
-  // Persist draft state to localStorage & sessionStorage
+  const flushBackendDraft = useCallback(async (useKeepalive = false) => {
+    if (submittedDsaRef.current || !draftHydratedRef.current) return;
+    if (mode === "self" && !selfDraftActiveRef.current) return;
+    const body = pendingDraftSaveRef.current;
+    if (!body || draftSaveInFlightRef.current) return;
+
+    const sig = JSON.stringify(body);
+    if (sig === lastSavedDraftJsonRef.current) {
+      pendingDraftSaveRef.current = null;
+      return;
+    }
+
+    const canKeepalive = useKeepalive && sig.length < 55000;
+    draftSaveInFlightRef.current = true;
+    setDraftStatus("saving");
+    try {
+      if (mode === "self") {
+        const res = selfDraftExistsRef.current
+          ? await adminApi.updateSelfDsaDraft(body, { keepalive: canKeepalive })
+          : await adminApi.createSelfDsaDraft(body, { keepalive: canKeepalive });
+        const saved = res?.data;
+        if (saved) {
+          selfDraftExistsRef.current = true;
+          setSelfDraft(saved);
+          if (typeof window !== "undefined") {
+            try {
+              const url = new URL(window.location.href);
+              url.searchParams.set("resumeDraft", "1");
+              window.history.replaceState(null, "", url.toString());
+            } catch {}
+          }
+        }
+      } else {
+        const targetId = activeDraftIdRef.current;
+        const res = targetId
+          ? await adminApi.updateDsaDraft(targetId, body, { keepalive: canKeepalive })
+          : await adminApi.createDsaDraft(body, { keepalive: canKeepalive });
+        const saved = res?.data;
+        if (saved?.id && !targetId) {
+          activeDraftIdRef.current = saved.id;
+          setActiveDraftId(saved.id);
+          if (typeof window !== "undefined") {
+            try {
+              const url = new URL(window.location.href);
+              url.searchParams.set("draftId", String(saved.id));
+              window.history.replaceState(null, "", url.toString());
+            } catch {}
+          }
+        }
+      }
+      lastSavedDraftJsonRef.current = sig;
+      if (pendingDraftSaveRef.current && JSON.stringify(pendingDraftSaveRef.current) === sig) {
+        pendingDraftSaveRef.current = null;
+      }
+      setDraftStatus("saved");
+    } catch (err) {
+      console.warn("Failed to save DSA onboarding draft:", err);
+      setDraftStatus("error");
+    } finally {
+      draftSaveInFlightRef.current = false;
+      if (pendingDraftSaveRef.current && !submittedDsaRef.current && JSON.stringify(pendingDraftSaveRef.current) !== lastSavedDraftJsonRef.current) {
+        void flushBackendDraft(false);
+      }
+    }
+  }, [mode]);
+
+  // Persist draft state in database (both Branch Maker multiple drafts and Self-Onboarding single draft)
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
       const key = getDraftKey(mode);
-  if (submittedDsa) {
-        const payload = JSON.stringify({ submittedDsa });
+      if (submittedDsa) {
+        sessionStorage.removeItem(key);
         localStorage.removeItem(key);
-        sessionStorage.setItem(key, payload);
-      } else {
-        const serializedDocs: Record<string, { base64: string; name: string; size: string }> = {};
-        for (const [docKey, docVal] of Object.entries(uploadedDocs)) {
-          if (docVal && docVal.base64) {
-            serializedDocs[docKey] = {
-              base64: docVal.base64,
-              name: docVal.name,
-              size: docVal.size,
-            };
-          }
-        }
+        return;
+      }
 
-        const draft = {
-          createdDsaId,
-          step,
-          dsaType,
-          branchId: effectiveBranchId,
-          otpSent,
-          otpVerified,
-          uploadedDocs: serializedDocs,
-          extraItrYears,
-          itrFinancialYears,
-          applicantTitle,
-          firstName,
-          middleName,
-          lastName,
-          dateOfBirth,
-          aadhaarNo,
-          educationQualification,
-          entityName,
-          constitution,
-          natureOfBusiness,
-          stakeholders,
-          pan,
-          panVerified,
-          panVerificationData,
-          selfEmail,
-          email,
-          mobile,
-          contactPerson,
-          gstApplicable,
-          gstNumber,
-          shopActNumber,
-          udyamNumber,
-          hasExperience,
-          hasLicense,
-          experienceYears,
-          priorExperienceDetails,
-          selectedLicenses,
-          address,
-          city,
-          stateName,
-          pincode,
-          isOfficeSameAsResidence,
-          officeAddress,
-          officeCity,
-          officeStateName,
-          officePincode,
-          businessPremisesOwnership,
-          bankName,
-          accountName,
-          accountNumber,
-          confirmAccountNumber,
-          accountType,
-          ifsc,
-          lastFinancialYear,
-          lastFyNetSales,
-          lastFyNetProfitAfterTax,
-          otherBanksExperience,
-          reference1Name,
-          reference1Contact,
-          reference2Name,
-          reference2Contact,
-          visitReportRemarks,
-          declarationAgreed,
-        };
-        const payload = JSON.stringify(draft);
-        try {
-          sessionStorage.setItem(key, payload);
-          // Do not write raw unencrypted Aadhaar/PAN/Bank draft to permanent localStorage on internet portal
-          localStorage.removeItem(key);
-        } catch (storageErr) {
-          // Fallback if base64 causes storage quota exceeded
-          try {
-            const trimmed = { ...draft, uploadedDocs: {} };
-            const fallback = JSON.stringify(trimmed);
-            sessionStorage.setItem(key, fallback);
-            localStorage.removeItem(key);
-          } catch {
-            // Ignore if storage is completely full
-          }
+      const serializedDocs: Record<string, { base64: string; name: string; size: string }> = {};
+      for (const [docKey, docVal] of Object.entries(uploadedDocs)) {
+        if (docVal && docVal.base64) {
+          serializedDocs[docKey] = {
+            base64: docVal.base64,
+            name: docVal.name,
+            size: docVal.size,
+          };
         }
       }
+
+      const draft = {
+        createdDsaId,
+        step,
+        dsaType,
+        branchId: effectiveBranchId,
+        otpSent,
+        otpVerified,
+        uploadedDocs: serializedDocs,
+        extraItrYears,
+        itrFinancialYears,
+        applicantTitle,
+        firstName,
+        middleName,
+        lastName,
+        dateOfBirth,
+        age,
+        aadhaarNo,
+        educationQualification,
+        entityName,
+        constitution,
+        natureOfBusiness,
+        stakeholders,
+        associateConcerns,
+        establishmentYear,
+        keyPersonDetails,
+        pan,
+        panVerified,
+        panVerificationData,
+        selfEmail,
+        email,
+        mobile,
+        contactPerson,
+        gstApplicable,
+        gstNumber,
+        shopActNumber,
+        udyamNumber,
+        hasExperience,
+        hasLicense,
+        experienceYears,
+        priorExperienceDetails,
+        selectedLicenses,
+        address,
+        city,
+        stateName,
+        pincode,
+        isOfficeSameAsResidence,
+        officeAddress,
+        officeCity,
+        officeStateName,
+        officePincode,
+        businessPremisesOwnership,
+        bankName,
+        accountName,
+        accountNumber,
+        confirmAccountNumber,
+        accountType,
+        ifsc,
+        lastFinancialYear,
+        lastFyNetSales,
+        lastFyNetProfitAfterTax,
+        otherBanksExperience,
+        reference1Name,
+        reference1Contact,
+        reference2Name,
+        reference2Contact,
+        visitReportRemarks,
+        declarationAgreed,
+      };
+
+      const isCheckerAccount =
+        mode === "branch" &&
+        (currentUser?.role === "Checker" || currentUser?.role?.toLowerCase() === "checker");
+      if (!draftHydratedRef.current || draftLoading || isCheckerAccount || isSubmitting) {
+        return;
+      }
+
+      if (mode === "branch" && (!effectiveBranchId || !/^\d+$/.test(String(effectiveBranchId)))) {
+        return;
+      }
+
+      if (mode === "self" && !selfDraftActiveRef.current) {
+        return;
+      }
+
+      const hasExistingRecord = mode === "branch" ? activeDraftIdRef.current !== null : selfDraftExistsRef.current;
+      const hasMeaningfulProgress =
+        hasExistingRecord ||
+        step > 1 ||
+        (mode === "self" && otpVerified) ||
+        Boolean(
+          pan.trim() ||
+          firstName.trim() ||
+          lastName.trim() ||
+          entityName.trim() ||
+          constitution.trim() ||
+          natureOfBusiness.trim() ||
+          mobile.trim() ||
+          selfEmail.trim() ||
+          email.trim() ||
+          Object.keys(serializedDocs).length > 0 ||
+          address.trim() ||
+          officeAddress.trim() ||
+          bankName.trim() ||
+          accountNumber.trim() ||
+          reference1Name.trim() ||
+          reference2Name.trim() ||
+          stakeholders.some((s) => (s.name || "").trim() || (s.pan || "").trim() || (s.mobile_no || "").trim())
+        );
+
+      if (!hasMeaningfulProgress) return;
+
+      const applicantNamePreview =
+        dsaType === "ENTITY"
+          ? entityName.trim() || null
+          : [applicantTitle, firstName, middleName, lastName].filter(Boolean).join(" ").trim() || null;
+
+      let selfToken: string | undefined = undefined;
+      if (mode === "self") {
+        selfToken = selfDraftTokenRef.current || localStorage.getItem(SELF_DRAFT_TOKEN_KEY) || generateSelfDraftToken();
+        selfDraftTokenRef.current = selfToken;
+        localStorage.setItem(SELF_DRAFT_TOKEN_KEY, selfToken);
+      }
+
+      const parsedBranchId = effectiveBranchId && /^\d+$/.test(String(effectiveBranchId)) ? Number(effectiveBranchId) : null;
+      const body: DsaOnboardingDraftSavePayload = {
+        ...(selfToken ? { draft_token: selfToken } : {}),
+        branch_id: parsedBranchId,
+        dsa_type: dsaType,
+        current_step: step,
+        applicant_name: applicantNamePreview,
+        pan: pan.trim().toUpperCase() || null,
+        mobile: mobile.trim() || null,
+        email: (email.trim() || selfEmail.trim()) || null,
+        payload: draft,
+      };
+
+      const sig = JSON.stringify(body);
+      if (sig === lastSavedDraftJsonRef.current) return;
+
+      pendingDraftSaveRef.current = body;
+      const stepChanged = step !== prevStepRef.current;
+      prevStepRef.current = step;
+
+      const timer = window.setTimeout(() => {
+        void flushBackendDraft(false);
+      }, stepChanged ? 50 : 750);
+
+      return () => window.clearTimeout(timer);
     } catch (e) {
       console.warn("Failed to save onboarding draft:", e);
     }
   }, [
     mode,
+    currentUser?.role,
+    draftLoading,
+    selfDraftActive,
+    isSubmitting,
     submittedDsa,
     step,
     dsaType,
@@ -1531,12 +2041,16 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     middleName,
     lastName,
     dateOfBirth,
+    age,
     aadhaarNo,
     educationQualification,
     entityName,
     constitution,
     natureOfBusiness,
     stakeholders,
+    associateConcerns,
+    establishmentYear,
+    keyPersonDetails,
     pan,
     panVerified,
     panVerificationData,
@@ -1569,6 +2083,10 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     confirmAccountNumber,
     accountType,
     ifsc,
+    lastFinancialYear,
+    lastFyNetSales,
+    lastFyNetProfitAfterTax,
+    otherBanksExperience,
     reference1Name,
     reference1Contact,
     reference2Name,
@@ -1576,7 +2094,24 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     visitReportRemarks,
     declarationAgreed,
     createdDsaId,
+    flushBackendDraft,
   ]);
+
+  // Flush pending backend draft when user leaves tab/navigates away mid-journey
+  useEffect(() => {
+    const handleVisibilityOrHide = (event?: Event) => {
+      if (document.visibilityState === "hidden" || event?.type === "pagehide") {
+        void flushBackendDraft(true);
+      }
+    };
+    window.addEventListener("pagehide", handleVisibilityOrHide);
+    document.addEventListener("visibilitychange", handleVisibilityOrHide);
+    return () => {
+      window.removeEventListener("pagehide", handleVisibilityOrHide);
+      document.removeEventListener("visibilitychange", handleVisibilityOrHide);
+      void flushBackendDraft(false);
+    };
+  }, [flushBackendDraft]);
 
   // Prevent accidental navigation during onboarding
   useEffect(() => {
@@ -1941,6 +2476,9 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         dsa_type: dsaType,
       });
       setOtpVerified(true);
+      if (res?.data?.dsa_id) {
+        setCreatedDsaId(res.data.dsa_id);
+      }
       if (typeof document !== "undefined") {
         (document.activeElement as HTMLElement)?.blur();
       }
@@ -2471,6 +3009,27 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     });
   };
 
+  const handleAddAssociateConcern = () => {
+    setAssociateConcerns((prev) => [...prev, createEmptyAssociateConcern()]);
+  };
+
+  const handleRemoveAssociateConcern = (idx: number) => {
+    setAssociateConcerns((prev) => {
+      if (prev.length <= 1) {
+        return [createEmptyAssociateConcern()];
+      }
+      return prev.filter((_, i) => i !== idx);
+    });
+  };
+
+  const handleUpdateAssociateConcern = (idx: number, key: keyof AssociateConcern, val: string) => {
+    setAssociateConcerns((prev) => {
+      const copy = [...prev];
+      copy[idx] = { ...copy[idx], [key]: val };
+      return copy;
+    });
+  };
+
   const validateStep = (currentStep: number): boolean => {
     if (currentStep === 1) {
       if (mode === "branch") {
@@ -2710,20 +3269,19 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     }
 
     if (currentStep === 4) {
-      if (dsaType === "INDIVIDUAL") {
-        if (!reference1Name.trim() || !reference1Contact.trim() || !reference2Name.trim() || !reference2Contact.trim()) {
-          toast({ title: "Two References Required", description: "Both reference persons with valid mobile numbers are mandatory.", variant: "warning" });
-          return false;
-        }
-        if (reference1Contact.replace(/\D/g, "").length !== 10 || reference2Contact.replace(/\D/g, "").length !== 10) {
-          toast({ title: "Invalid Reference Mobile", description: "Both references must have 10-digit mobile numbers.", variant: "warning" });
-          return false;
-        }
-        if (reference1Contact.replace(/\D/g, "") === reference2Contact.replace(/\D/g, "")) {
-          toast({ title: "Duplicate Reference Contact", description: "Reference 1 and Reference 2 cannot have the same mobile number.", variant: "warning" });
-          return false;
-        }
-      } else {
+      if (!reference1Name.trim() || !reference1Contact.trim() || !reference2Name.trim() || !reference2Contact.trim()) {
+        toast({ title: "Two References Required", description: "Both reference persons with valid mobile numbers are mandatory.", variant: "warning" });
+        return false;
+      }
+      if (reference1Contact.replace(/\D/g, "").length !== 10 || reference2Contact.replace(/\D/g, "").length !== 10) {
+        toast({ title: "Invalid Reference Mobile", description: "Both references must have 10-digit mobile numbers.", variant: "warning" });
+        return false;
+      }
+      if (reference1Contact.replace(/\D/g, "") === reference2Contact.replace(/\D/g, "")) {
+        toast({ title: "Duplicate Reference Contact", description: "Reference 1 and Reference 2 cannot have the same mobile number.", variant: "warning" });
+        return false;
+      }
+      if (dsaType === "ENTITY") {
         if (stakeholders.length === 0) {
           toast({ title: "Stakeholder Required", description: "At least one key stakeholder must be added.", variant: "warning" });
           return false;
@@ -2760,6 +3318,18 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
             toast({
               title: `Stakeholder ${i + 1} Invalid Aadhaar`,
               description: "Aadhaar number must be 12 digits.",
+              variant: "warning",
+            });
+            return false;
+          }
+        }
+        if (establishmentYear.trim()) {
+          const yr = Number(establishmentYear.trim());
+          const maxYr = new Date().getFullYear() + 1;
+          if (!/^\d{4}$/.test(establishmentYear.trim()) || yr < 1900 || yr > maxYr) {
+            toast({
+              title: "Invalid Establishment Year",
+              description: `Enter a valid 4-digit establishment year between 1900 and ${maxYr}.`,
               variant: "warning",
             });
             return false;
@@ -2977,10 +3547,6 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       // AgePolicy reads Dsa.age in preference to date_of_birth, so send the resolved
       // value (derived from DOB, or the manual entry when DOB is blank).
       if (resolvedAge) payload.age = Number(resolvedAge);
-      payload.reference_1_name = reference1Name;
-      payload.reference_1_contact_no = reference1Contact;
-      payload.reference_2_name = reference2Name;
-      payload.reference_2_contact_no = reference2Contact;
     } else {
       payload.entity_name = entityName;
       payload.constitution = constitution;
@@ -3023,7 +3589,37 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
           address: s.address || undefined,
         };
       });
+
+      const cleanedConcerns = associateConcerns
+        .map((c) => ({
+          associate_name: c.associate_name.trim(),
+          associate_address: c.associate_address.trim(),
+          associate_constitution: c.associate_constitution.trim(),
+          associate_nature_of_business: c.associate_nature_of_business.trim(),
+        }))
+        .filter(
+          (c) =>
+            c.associate_name ||
+            c.associate_address ||
+            c.associate_constitution ||
+            c.associate_nature_of_business
+        );
+      if (cleanedConcerns.length > 0) {
+        payload.associate_concerns = cleanedConcerns;
+      }
+      if (establishmentYear.trim()) {
+        payload.establishment_year = Number(establishmentYear.trim());
+      }
+      if (keyPersonDetails.trim()) {
+        payload.key_person_details = keyPersonDetails.trim();
+      }
     }
+
+    // Two References (for both Individual and Entity)
+    payload.reference_1_name = reference1Name.trim();
+    payload.reference_1_contact_no = reference1Contact.replace(/\D/g, "");
+    payload.reference_2_name = reference2Name.trim();
+    payload.reference_2_contact_no = reference2Contact.replace(/\D/g, "");
 
     // Key Financial Highlights & Other Banks Experience (for both Individual and Entity)
     if (lastFinancialYear) payload.last_financial_year = lastFinancialYear;
@@ -3072,10 +3668,16 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       let dsaId: number | string = "";
 
       if (mode === "self") {
+        if (selfDraftTokenRef.current) {
+          payload.draft_token = selfDraftTokenRef.current;
+        }
         const res = await adminApi.submitSelfOnboarding(payload);
         resultDsa = res?.data ?? res;
         dsaId = resultDsa?.id || resultDsa?.dsa_code || createdDsaId || generateDsaId();
       } else {
+        if (activeDraftIdRef.current) {
+          payload.draft_id = activeDraftIdRef.current;
+        }
         const res = await adminApi.submitBranchOnboarding(payload);
         resultDsa = res?.data ?? res;
         dsaId = resultDsa?.id || resultDsa?.dsa_code || createdDsaId || generateDsaId();
@@ -3203,6 +3805,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         console.warn("Local store sync warning:", storeErr);
       }
 
+      submittedDsaRef.current = true;
       clearDraft();
       try {
         sessionStorage.removeItem(`cosmos_dsa_pending_verification_${mode}`);
@@ -3321,6 +3924,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                   <Button
                     variant="outline"
                     onClick={() => {
+                      submittedDsaRef.current = false;
                       clearDraft();
                       setSubmittedDsa(null);
                       setStep(1);
@@ -3379,24 +3983,148 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     <div className="mx-auto max-w-6xl py-6 px-4 sm:px-6">
       {/* Header Banner */}
       <div className="mb-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-200 pb-5">
-        <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-          Direct Selling Agent (DSA) Onboarding
-        </h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+            Direct Selling Agent (DSA) Onboarding
+          </h1>
+          {draftStatus === "saving" && (
+            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+              <Loader2 className="h-3 w-3 animate-spin" /> Saving draft...
+            </span>
+          )}
+          {draftStatus === "saved" && (activeDraftId || selfDraft) && (
+            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+              <CheckCircle2 className="h-3 w-3" /> Draft saved
+            </span>
+          )}
+        </div>
         {mode === "branch" && (
-          <Link
-            href="/dashboard"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-300 rounded-lg px-3 py-2 bg-white shadow-sm transition-colors"
+          <button
+            type="button"
+            onClick={async () => {
+              await flushBackendDraft(false);
+              router.push("/dashboard");
+            }}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-300 rounded-lg px-3 py-2 bg-white shadow-sm transition-colors cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> Back to Dashboard
-          </Link>
+          </button>
         )}
       </div>
 
-      {mode === "branch" && !isMounted ? (
+      {mode === "self" && !draftLoading && (
+        <div className="mb-6 inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
+          <Button
+            onClick={() => setSelfView("form")}
+            size="sm"
+            type="button"
+            variant={selfView === "form" ? "secondary" : "ghost"}
+          >
+            Self Onboarding Application
+          </Button>
+          <Button
+            onClick={() => setSelfView("draft")}
+            size="sm"
+            type="button"
+            variant={selfView === "draft" ? "secondary" : "ghost"}
+          >
+            Draft
+            <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+              {selfDraft ? 1 : 0}
+            </span>
+          </Button>
+        </div>
+      )}
+
+      {(mode === "branch" ? (!isMounted || draftLoading) : draftLoading) ? (
         <Card className="border-slate-200 shadow-sm bg-white">
           <CardContent className="flex items-center justify-center py-16 text-sm text-slate-500 gap-2">
             <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-            <span>Loading branch configuration...</span>
+            <span>{mode === "branch" ? "Loading branch configuration..." : "Loading saved draft..."}</span>
+          </CardContent>
+        </Card>
+      ) : mode === "self" && selfView === "draft" ? (
+        <Card className="border-slate-200 shadow-md bg-white">
+          <CardContent className="p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 mb-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Saved Self-Onboarding Draft</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Only 1 draft can be saved at a time in self-onboarding. Resume from where you left off or permanently delete it to start fresh.
+                </p>
+              </div>
+              <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800">
+                {selfDraft ? "1 / 1 Draft Saved" : "0 / 1 Draft"}
+              </span>
+            </div>
+
+            {selfDraft ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-slate-900">
+                      {selfDraft.applicant_name || "Untitled Self-Onboarding Draft"}
+                    </span>
+                    <span className="inline-flex items-center rounded-md bg-slate-200/80 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                      {selfDraft.dsa_type === "ENTITY" ? "Entity" : "Individual"}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                      <FileText className="h-3 w-3" />
+                      Step {selfDraft.current_step} / 6: {getDraftStepLabel(Number(selfDraft.current_step || 1), selfDraft.dsa_type)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                    {selfDraft.branch_name ? (
+                      <span>
+                        Branch: <strong className="text-slate-800">{selfDraft.branch_name}{selfDraft.branch_code ? ` (${selfDraft.branch_code})` : ""}</strong>
+                      </span>
+                    ) : null}
+                    {selfDraft.pan ? <span>PAN: <strong className="font-mono text-slate-800">{selfDraft.pan}</strong></span> : null}
+                    {selfDraft.mobile ? <span>Mobile: <strong className="text-slate-800">{selfDraft.mobile}</strong></span> : null}
+                    {selfDraft.email ? <span>Email: <strong className="text-slate-800">{selfDraft.email}</strong></span> : null}
+                    {(selfDraft.uploaded_docs_count ?? 0) > 0 ? (
+                      <span>{selfDraft.uploaded_docs_count} document(s) attached</span>
+                    ) : null}
+                  </div>
+                  {selfDraft.updated_at ? (
+                    <p className="text-[11px] text-slate-500">
+                      Last saved on {formatDate(selfDraft.updated_at)}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    onClick={handleResumeSelfDraft}
+                    className="gap-1.5"
+                  >
+                    Resume <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setDeleteSelfDraftOpen(true)}
+                    className="border-rose-200 text-rose-600 hover:bg-rose-50 hover:text-rose-700 gap-1.5"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="py-14 text-center text-slate-500">
+                <FileText className="h-10 w-10 mx-auto text-slate-300 mb-3" />
+                <p className="text-sm font-semibold text-slate-700">No saved onboarding draft</p>
+                <p className="text-xs text-slate-500 mt-1 mb-4">
+                  Start filling your self-onboarding form and it will automatically be saved here (maximum 1 draft).
+                </p>
+                <Button type="button" size="sm" variant="primary" onClick={() => setSelfView("form")}>
+                  Go to Onboarding Form
+                </Button>
+              </div>
+            )}
           </CardContent>
         </Card>
       ) : requiresTopBranchSelection ? (
@@ -3428,6 +4156,35 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         </Card>
       ) : (
         <>
+          {mode === "self" && selfDraft && !selfDraftActive && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs">
+              <div className="flex items-start gap-2.5 text-amber-950">
+                <FileText className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold">Saved Draft Available:</span>{" "}
+                  <span>
+                    {selfDraft.applicant_name || "Untitled Draft"} — Step {selfDraft.current_step} / 6 (
+                    {getDraftStepLabel(Number(selfDraft.current_step || 1), selfDraft.dsa_type)}). Only 1 draft can be saved during self-onboarding.
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button type="button" size="sm" variant="primary" onClick={handleResumeSelfDraft} className="gap-1">
+                  Resume Draft <ArrowRight className="h-3 w-3" />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setDeleteSelfDraftOpen(true)}
+                  className="border-rose-200 text-rose-600 hover:bg-rose-50 gap-1"
+                >
+                  <Trash2 className="h-3 w-3" /> Delete Draft
+                </Button>
+              </div>
+            </div>
+          )}
+
           {mode === "branch" && branchScope.isBranchRestricted && activeAssignedBranchInfo && (
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-2.5 text-xs">
               <div className="flex items-center gap-2 text-sky-950">
@@ -3611,13 +4368,9 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                       className="mt-1 sm:mt-0 h-9 bg-white text-sm w-full sm:w-80"
                     >
                       <option value="">Select Constitution</option>
-                      <option value="Proprietorship">Proprietorship / Sole Proprietorship</option>
-                      <option value="Partnership">Partnership Firm</option>
-                      <option value="LLP">Limited Liability Partnership (LLP)</option>
-                      <option value="Pvt Ltd">Private Limited Company</option>
-                      <option value="Public Ltd">Public Limited Company</option>
-                      <option value="Trust">Trust</option>
-                      <option value="Co-op Society">Co-operative Society</option>
+                      {CONSTITUTION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
                     </Select>
                   </div>
                 </div>
@@ -5230,63 +5983,61 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                 {dsaType === "ENTITY" ? "Entity Stakeholders" : "References"}
               </h3>
 
-              {/* Two References Section (Individual Only) */}
-              {dsaType === "INDIVIDUAL" && (
-                <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-4">
-                  <span className="text-sm font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                    <Users className="h-4 w-4 text-blue-600" />
-                    References
-                  </span>
+              {/* Two References Section (Individual & Entity — above Stakeholders for Entity) */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-4">
+                <span className="text-sm font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <Users className="h-4 w-4 text-blue-600" />
+                  References
+                </span>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <Label htmlFor="ref1_name" className="text-sm font-bold text-slate-700 leading-none">Reference 1: Full Name *</Label>
-                      <Input
-                        id="ref1_name"
-                        value={reference1Name}
-                        onChange={(e) => setReference1Name(e.target.value)}
-                        placeholder="e.g. Suresh Patel"
-                        className="mt-1.5 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <Label htmlFor="ref1_contact" className="text-sm font-bold text-slate-700 leading-none">Reference 1: Contact Number *</Label>
-                      <Input
-                        id="ref1_contact"
-                        value={reference1Contact}
-                        onChange={(e) => setReference1Contact(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                        placeholder="9811122233"
-                        className="mt-1.5 font-mono text-sm"
-                        maxLength={10}
-                      />
-                    </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <Label htmlFor="ref1_name" className="text-sm font-bold text-slate-700 leading-none">Reference 1: Full Name *</Label>
+                    <Input
+                      id="ref1_name"
+                      value={reference1Name}
+                      onChange={(e) => setReference1Name(e.target.value)}
+                      placeholder="e.g. Suresh Patel"
+                      className="mt-1.5 text-sm"
+                    />
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <Label htmlFor="ref2_name" className="text-sm font-bold text-slate-700 leading-none">Reference 2: Full Name *</Label>
-                      <Input
-                        id="ref2_name"
-                        value={reference2Name}
-                        onChange={(e) => setReference2Name(e.target.value)}
-                        placeholder="e.g. Amit Sharma"
-                        className="mt-1.5 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <Label htmlFor="ref2_contact" className="text-sm font-bold text-slate-700 leading-none">Reference 2: Contact Number *</Label>
-                      <Input
-                        id="ref2_contact"
-                        value={reference2Contact}
-                        onChange={(e) => setReference2Contact(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                        placeholder="9822233344"
-                        className="mt-1.5 font-mono text-sm"
-                        maxLength={10}
-                      />
-                    </div>
+                  <div>
+                    <Label htmlFor="ref1_contact" className="text-sm font-bold text-slate-700 leading-none">Reference 1: Contact Number *</Label>
+                    <Input
+                      id="ref1_contact"
+                      value={reference1Contact}
+                      onChange={(e) => setReference1Contact(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                      placeholder="9811122233"
+                      className="mt-1.5 font-mono text-sm"
+                      maxLength={10}
+                    />
                   </div>
                 </div>
-              )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <Label htmlFor="ref2_name" className="text-sm font-bold text-slate-700 leading-none">Reference 2: Full Name *</Label>
+                    <Input
+                      id="ref2_name"
+                      value={reference2Name}
+                      onChange={(e) => setReference2Name(e.target.value)}
+                      placeholder="e.g. Amit Sharma"
+                      className="mt-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="ref2_contact" className="text-sm font-bold text-slate-700 leading-none">Reference 2: Contact Number *</Label>
+                    <Input
+                      id="ref2_contact"
+                      value={reference2Contact}
+                      onChange={(e) => setReference2Contact(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                      placeholder="9822233344"
+                      className="mt-1.5 font-mono text-sm"
+                      maxLength={10}
+                    />
+                  </div>
+                </div>
+              </div>
 
               {/* Stakeholders Section (Entity DSA Only) */}
               {dsaType === "ENTITY" && (
@@ -5576,6 +6327,135 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                         </div>
                       </div>
                     ))}
+                  </div>
+
+                  {/* Associate Concerns Section (below Stakeholders) */}
+                  <div className="pt-6 border-t border-slate-200 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                      <div className="flex items-center gap-2.5">
+                        <div className="h-9 w-9 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600 shrink-0">
+                          <Building2 className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <h3 className="text-base font-bold text-slate-900">
+                            Associate Concerns <span className="text-xs font-normal text-slate-500">(if any)</span>
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            Details of sister concerns or associate entities, if applicable
+                          </p>
+                        </div>
+                      </div>
+                      <Button type="button" size="sm" variant="outline" onClick={handleAddAssociateConcern} className="gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50">
+                        <Plus className="h-4 w-4" /> Add Associate Concern
+                      </Button>
+                    </div>
+
+                    <div className="space-y-4">
+                      {associateConcerns.map((assoc, idx) => (
+                        <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-4">
+                          <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
+                            <span className="text-sm font-bold text-slate-800">Associate Concern #{idx + 1}</span>
+                            {(associateConcerns.length > 1 ||
+                              assoc.associate_name ||
+                              assoc.associate_address ||
+                              assoc.associate_constitution ||
+                              assoc.associate_nature_of_business) && (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => handleRemoveAssociateConcern(idx)}
+                                className="h-8 w-8 text-rose-500 hover:bg-rose-50"
+                                title={associateConcerns.length > 1 ? "Remove Associate Concern" : "Clear Associate Concern"}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                              <Label className="text-sm font-bold text-slate-700 leading-none">Name</Label>
+                              <Input
+                                value={assoc.associate_name}
+                                onChange={(e) => handleUpdateAssociateConcern(idx, "associate_name", e.target.value)}
+                                placeholder="e.g. Apex Wealth Management LLP"
+                                className="mt-1.5 text-sm bg-white"
+                              />
+                            </div>
+                            <div>
+                              <Label className="text-sm font-bold text-slate-700 leading-none">Address</Label>
+                              <Input
+                                value={assoc.associate_address}
+                                onChange={(e) => handleUpdateAssociateConcern(idx, "associate_address", e.target.value)}
+                                placeholder="Full address of associate concern"
+                                className="mt-1.5 text-sm bg-white"
+                              />
+                            </div>
+                            <div>
+                              <Label className="text-sm font-bold text-slate-700 leading-none">Constitution</Label>
+                              <Select
+                                value={assoc.associate_constitution}
+                                onChange={(e) => handleUpdateAssociateConcern(idx, "associate_constitution", e.target.value)}
+                                className="mt-1.5 text-sm bg-white"
+                              >
+                                <option value="">Select Constitution</option>
+                                {CONSTITUTION_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                ))}
+                              </Select>
+                            </div>
+                            <div>
+                              <Label className="text-sm font-bold text-slate-700 leading-none">Nature of Business</Label>
+                              <Input
+                                value={assoc.associate_nature_of_business}
+                                onChange={(e) => handleUpdateAssociateConcern(idx, "associate_nature_of_business", e.target.value)}
+                                placeholder="e.g. Financial Advisory / Mutual Funds"
+                                className="mt-1.5 text-sm bg-white"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Independent Entity Establishment & Key Person Details (below Associate Concerns) */}
+                  <div className="pt-6 border-t border-slate-200">
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-4">
+                      <div className="flex items-center gap-2.5 border-b border-slate-200/80 pb-2">
+                        <div className="h-8 w-8 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 shrink-0">
+                          <Briefcase className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-bold text-slate-900">Entity Establishment &amp; Key Person Details</h4>
+                          <p className="text-xs text-slate-500">Independent details for the applicant entity</p>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <Label className="text-sm font-bold text-slate-700 leading-none">Establishment year</Label>
+                          <Input
+                            type="text"
+                            inputMode="numeric"
+                            value={establishmentYear}
+                            onChange={(e) => setEstablishmentYear(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                            placeholder="e.g. 2018"
+                            maxLength={4}
+                            className="mt-1.5 text-sm bg-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-sm font-bold text-slate-700 leading-none">Key person details</Label>
+                          <Input
+                            value={keyPersonDetails}
+                            onChange={(e) => setKeyPersonDetails(e.target.value)}
+                            placeholder="e.g. Vikram Singhania - Managing Director (+91 9811122233)"
+                            className="mt-1.5 text-sm bg-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
@@ -6424,36 +7304,35 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
               {/* SECTION 4: REFERENCES / STAKEHOLDERS */}
               <div>
                 <div className="bg-[#0f172a] text-white px-3.5 py-2 text-xs font-bold uppercase tracking-wider rounded-t">
-                  SECTION 4: {dsaType === "ENTITY" ? "Key Entity Stakeholders" : "Independent References"}
+                  SECTION 4: {dsaType === "ENTITY" ? "References & Key Entity Stakeholders" : "Independent References"}
                 </div>
-                {dsaType === "INDIVIDUAL" ? (
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse border border-slate-300 text-xs table-fixed">
-                      <thead>
-                        <tr className="bg-slate-100 text-slate-700 font-bold">
-                          <th className="border border-slate-300 p-2 text-center w-12">Sr.</th>
-                          <th className="border border-slate-300 p-2 text-left w-[20%]">Reference</th>
-                          <th className="border border-slate-300 p-2 text-left">Full Name</th>
-                          <th className="border border-slate-300 p-2 text-left w-[25%]">Mobile Number</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr className="bg-white">
-                          <td className="border border-slate-300 p-2 text-slate-500 font-medium text-center w-12">1</td>
-                          <td className="border border-slate-300 p-2 font-semibold text-slate-800">Reference 1</td>
-                          <td className="border border-slate-300 p-2 font-bold text-slate-900">{reference1Name || "N/A"}</td>
-                          <td className="border border-slate-300 p-2 font-mono text-slate-800">{reference1Contact || "N/A"}</td>
-                        </tr>
-                        <tr className="bg-white">
-                          <td className="border border-slate-300 p-2 text-slate-500 font-medium text-center w-12">2</td>
-                          <td className="border border-slate-300 p-2 font-semibold text-slate-800">Reference 2</td>
-                          <td className="border border-slate-300 p-2 font-bold text-slate-900">{reference2Name || "N/A"}</td>
-                          <td className="border border-slate-300 p-2 font-mono text-slate-800">{reference2Contact || "N/A"}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse border border-slate-300 text-xs table-fixed">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-700 font-bold">
+                        <th className="border border-slate-300 p-2 text-center w-12">Sr.</th>
+                        <th className="border border-slate-300 p-2 text-left w-[20%]">Reference</th>
+                        <th className="border border-slate-300 p-2 text-left">Full Name</th>
+                        <th className="border border-slate-300 p-2 text-left w-[25%]">Mobile Number</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="bg-white">
+                        <td className="border border-slate-300 p-2 text-slate-500 font-medium text-center w-12">1</td>
+                        <td className="border border-slate-300 p-2 font-semibold text-slate-800">Reference 1</td>
+                        <td className="border border-slate-300 p-2 font-bold text-slate-900">{reference1Name || "N/A"}</td>
+                        <td className="border border-slate-300 p-2 font-mono text-slate-800">{reference1Contact || "N/A"}</td>
+                      </tr>
+                      <tr className="bg-white">
+                        <td className="border border-slate-300 p-2 text-slate-500 font-medium text-center w-12">2</td>
+                        <td className="border border-slate-300 p-2 font-semibold text-slate-800">Reference 2</td>
+                        <td className="border border-slate-300 p-2 font-bold text-slate-900">{reference2Name || "N/A"}</td>
+                        <td className="border border-slate-300 p-2 font-mono text-slate-800">{reference2Contact || "N/A"}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                {dsaType === "ENTITY" && (
                   stakeholders.length > 0 ? (
                     <div className="overflow-x-auto">
                       <table className="w-full border-collapse border border-slate-300 text-xs table-fixed">
@@ -6492,6 +7371,72 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                       No stakeholders added.
                     </div>
                   )
+                )}
+                {dsaType === "ENTITY" && (
+                  <div className="mt-3 space-y-3">
+                    <div>
+                      <div className="bg-slate-700 text-white px-3 py-1.5 text-xs font-bold uppercase tracking-wider rounded-t">
+                        Details of Associate Concerns (if any)
+                      </div>
+                      {associateConcerns.filter(
+                        (c) =>
+                          c.associate_name.trim() ||
+                          c.associate_address.trim() ||
+                          c.associate_constitution.trim() ||
+                          c.associate_nature_of_business.trim()
+                      ).length === 0 ? (
+                        <div className="p-3 border border-slate-300 bg-white text-xs text-slate-500 italic">
+                          No associate concerns declared.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full border-collapse border border-slate-300 text-xs table-fixed">
+                            <thead>
+                              <tr className="bg-slate-100 text-slate-700 font-bold">
+                                <th className="border border-slate-300 p-2 text-center w-10">Sr.</th>
+                                <th className="border border-slate-300 p-2 text-left">Name</th>
+                                <th className="border border-slate-300 p-2 text-left">Address</th>
+                                <th className="border border-slate-300 p-2 text-left w-[18%]">Constitution</th>
+                                <th className="border border-slate-300 p-2 text-left">Nature of Business</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {associateConcerns
+                                .filter(
+                                  (c) =>
+                                    c.associate_name.trim() ||
+                                    c.associate_address.trim() ||
+                                    c.associate_constitution.trim() ||
+                                    c.associate_nature_of_business.trim()
+                                )
+                                .map((c, idx) => (
+                                  <tr key={idx} className="bg-white">
+                                    <td className="border border-slate-300 p-2 text-center text-slate-500">{idx + 1}</td>
+                                    <td className="border border-slate-300 p-2 font-bold text-slate-900">{c.associate_name || "N/A"}</td>
+                                    <td className="border border-slate-300 p-2 text-slate-800">{c.associate_address || "N/A"}</td>
+                                    <td className="border border-slate-300 p-2 text-slate-800">{c.associate_constitution || "N/A"}</td>
+                                    <td className="border border-slate-300 p-2 text-slate-800">{c.associate_nature_of_business || "N/A"}</td>
+                                  </tr>
+                                ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse border border-slate-300 text-xs table-fixed">
+                        <tbody>
+                          <tr>
+                            <td className="w-[25%] bg-slate-50 border border-slate-300 p-2.5 font-bold text-slate-700">Establishment year:</td>
+                            <td className="w-[25%] bg-white border border-slate-300 p-2.5 font-mono text-slate-900">{establishmentYear || "N/A"}</td>
+                            <td className="w-[25%] bg-slate-50 border border-slate-300 p-2.5 font-bold text-slate-700">Key person details:</td>
+                            <td className="w-[25%] bg-white border border-slate-300 p-2.5 text-slate-900">{keyPersonDetails || "N/A"}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 )}
               </div>
 
@@ -6613,6 +7558,48 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       </Card>
         </>
       )}
+
+      <Modal
+        open={deleteSelfDraftOpen}
+        onClose={() => {
+          if (!deletingSelfDraft) setDeleteSelfDraftOpen(false);
+        }}
+        title="Delete Self-Onboarding Draft"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-600">
+            Are you sure you want to permanently delete your saved self-onboarding draft
+            {selfDraft?.applicant_name ? (
+              <>
+                {" "}for <span className="font-semibold text-slate-900">{selfDraft.applicant_name}</span>
+              </>
+            ) : null}
+            ? This hard-delete cannot be undone.
+          </p>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={deletingSelfDraft}
+              onClick={() => setDeleteSelfDraftOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={deletingSelfDraft}
+              onClick={handleConfirmDeleteSelfDraft}
+              className="bg-rose-600 hover:bg-rose-700 text-white font-bold"
+            >
+              {deletingSelfDraft ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              Delete Permanently
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
