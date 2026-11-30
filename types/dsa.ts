@@ -154,6 +154,7 @@ export interface Dsa {
   constitution?: string | null;
   nature_of_business?: string | null;
   registration_no_llpin_cin?: string | null;
+  establishment_year?: number | string | null;
   gst_applicable?: boolean | null;
   business_license_type?: string | null;
   business_license_no?: string | null;
@@ -165,6 +166,7 @@ export interface Dsa {
   empanelment_since_year?: string | number | null;
   selected_licenses?: string[] | string | null;
   key_person_contact_no?: string | null;
+  key_person_details?: string | null;
   landline_no?: string | null;
   website?: string | null;
   office_address_different?: boolean | null;
@@ -219,8 +221,14 @@ export interface Dsa {
   }>;
   associate_concerns?: Array<{
     id?: number;
+    associate_name?: string | null;
+    associate_address?: string | null;
+    associate_constitution?: string | null;
+    associate_nature_of_business?: string | null;
     name?: string;
     entity_name?: string;
+    address?: string;
+    constitution?: string;
     nature_of_business?: string;
     activity?: string;
     relationship?: string;
@@ -402,4 +410,38 @@ export interface SubRegionOption {
 export interface RegionOption {
   region_code: string;
   region_name: string;
+}
+
+export interface DsaOnboardingDraft {
+  id: number;
+  submission_mode?: "BRANCH_USER" | "SELF";
+  branch_id?: number | null;
+  branch_code?: string | null;
+  branch_name?: string | null;
+  created_by_user_id?: number | null;
+  updated_by_user_id?: number | null;
+  created_by_name?: string | null;
+  updated_by_name?: string | null;
+  dsa_type: "INDIVIDUAL" | "ENTITY";
+  current_step: number;
+  applicant_name?: string | null;
+  pan?: string | null;
+  mobile?: string | null;
+  email?: string | null;
+  uploaded_docs_count?: number;
+  payload?: Record<string, any>;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface DsaOnboardingDraftSavePayload {
+  branch_id?: number | null;
+  draft_token?: string;
+  dsa_type?: "INDIVIDUAL" | "ENTITY";
+  current_step?: number;
+  applicant_name?: string | null;
+  pan?: string | null;
+  mobile?: string | null;
+  email?: string | null;
+  payload: Record<string, any>;
 }

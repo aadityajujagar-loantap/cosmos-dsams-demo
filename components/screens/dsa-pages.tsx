@@ -3549,6 +3549,7 @@ export function DsaProfilePage({ id }: { id: string }) {
     actionLoading,
     fetchDsaDetail,
     updateDsaProfile,
+    updateDsaEntityDetails,
     submitMakerApplication,
     submitCheckerApplication,
     updateWorkflowAction,
@@ -5456,10 +5457,14 @@ const resolveStageStatus = (
   );
 
   const canEditBasicDetails = Boolean(
-    (isMakerLevel ||
-      isMakerUserOrLevel ||
-      (dsa as any)?.current_stage_info?.is_maker_actionable) &&
-    !["APPROVED", "REJECTED"].includes(dsa?.onboarding_status),
+    isMakerUser &&
+      (isMakerLevel || (dsa as any)?.current_stage_info?.is_maker_actionable) &&
+      !["APPROVED", "REJECTED"].includes(dsa?.onboarding_status),
+  );
+
+  // Associate Concerns, Establishment Year & Key Person Details remain editable across Maker and all higher review levels
+  const canEditEntityExtras = Boolean(
+    isBankUser && dsa?.onboarding_status !== "REJECTED",
   );
 
   // Document Operations RBAC:
@@ -8418,10 +8423,14 @@ const resolveStageStatus = (
                 <DsaBasicDetailsTab
                   dsa={dsa}
                   canEdit={canEditBasicDetails}
+                  canEditEntityExtras={canEditEntityExtras}
                   branches={branchesList}
                   isVisitReportUploaded={isVisitReportUploaded}
                   onSaveBlock={async (blockKey, payload, supportingFiles) => {
-                    const updated = await updateDsaProfile(dsa.id, payload);
+                    const updated =
+                      blockKey === "associate_concerns" || blockKey === "entity_extra_details"
+                        ? await updateDsaEntityDetails(dsa.id, payload)
+                        : await updateDsaProfile(dsa.id, payload);
                     if (updated) {
                       if (supportingFiles && supportingFiles.length > 0) {
                         for (const sf of supportingFiles) {

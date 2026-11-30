@@ -27,8 +27,10 @@ import {
   XCircle,
   AlertCircle,
   Loader2,
+  Trash2,
+  FileText,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
 import { BarChartCard, KpiCard, PieChartCard, TrendCard } from "@/components/charts";
@@ -61,7 +63,8 @@ import { Application, Product, Lead } from "@/lib/types";
 import { adminApi } from "@/apis/admin";
 import type { ActivityLog } from "@/types/activityLog";
 import { useDsa } from "@/hooks/useDsa";
-import type { Dsa as LiveDsa } from "@/types/dsa";
+import type { Dsa as LiveDsa, DsaOnboardingDraft } from "@/types/dsa";
+import { getUserBranchScope } from "@/lib/branch-scope";
 import { useToast } from "@/components/ui/toast";
 import { canShowCallBackAction } from "@/lib/dsa-workflow-actions";
 
@@ -159,13 +162,74 @@ export function DashboardPage() {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [sourcingPartner, setSourcingPartner] = useState("");
   const [managerView, setManagerView] = useState<"overview" | "verificationQueue" | "onHoldQueue" | "activeQueue">("overview");
-  const [authorityView, setAuthorityView] = useState<"dashboard" | "verificationQueue">("dashboard");
+  const [authorityView, setAuthorityView] = useState<"dashboard" | "verificationQueue" | "drafts">("dashboard");
   const [authorityTab, setAuthorityTab] = useState<string>("in_process");
   const [authoritySearch, setAuthoritySearch] = useState<string>("");
   const [authorityStatusFilter, setAuthorityStatusFilter] = useState<string>("");
   const [authorityPage, setAuthorityPage] = useState<number>(1);
+  const [makerDrafts, setMakerDrafts] = useState<DsaOnboardingDraft[]>([]);
+  const [draftsLoading, setDraftsLoading] = useState<boolean>(false);
+  const [deleteDraftTarget, setDeleteDraftTarget] = useState<DsaOnboardingDraft | null>(null);
+  const [deleteDraftBusy, setDeleteDraftBusy] = useState<boolean>(false);
 
   const { toast } = useToast();
+
+  const fetchMakerDrafts = useCallback(async () => {
+    const roleStr = (currentUser?.role || "").toLowerCase();
+    const canViewDrafts = currentUser?.role === "Branch User" || roleStr.includes("maker");
+    if (!canViewDrafts) {
+      setMakerDrafts([]);
+      return;
+    }
+    setDraftsLoading(true);
+    try {
+      const scope = await getUserBranchScope(currentUser);
+      const effectiveIds = scope.isBranchRestricted && scope.branchIds.length > 0 ? scope.branchIds : undefined;
+      const res = await adminApi.listDsaDrafts(effectiveIds ? { branch_ids: effectiveIds } : undefined);
+      setMakerDrafts(res?.data?.items || []);
+    } catch {
+      setMakerDrafts([]);
+    } finally {
+      setDraftsLoading(false);
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    fetchMakerDrafts();
+    if (typeof window === "undefined") return;
+    const onScopeChange = () => {
+      fetchMakerDrafts();
+    };
+    window.addEventListener("branch:change", onScopeChange);
+    window.addEventListener("user:refreshed", onScopeChange);
+    return () => {
+      window.removeEventListener("branch:change", onScopeChange);
+      window.removeEventListener("user:refreshed", onScopeChange);
+    };
+  }, [fetchMakerDrafts]);
+
+  async function confirmDeleteDraft() {
+    if (!deleteDraftTarget) return;
+    setDeleteDraftBusy(true);
+    try {
+      await adminApi.deleteDsaDraft(deleteDraftTarget.id);
+      setMakerDrafts((prev) => prev.filter((item) => item.id !== deleteDraftTarget.id));
+      toast({
+        title: "Draft Deleted Permanently",
+        description: `Draft for "${deleteDraftTarget.applicant_name || "Untitled Draft"}" has been hard-deleted.`,
+        variant: "success",
+      });
+      setDeleteDraftTarget(null);
+    } catch (err: any) {
+      toast({
+        title: "Failed to Delete Draft",
+        description: err?.data?.message || err?.message || "Could not delete the onboarding draft.",
+        variant: "destructive",
+      });
+    } finally {
+      setDeleteDraftBusy(false);
+    }
+  }
   const [callBackTarget, setCallBackTarget] = useState<any | null>(null);
   const [callBackReason, setCallBackReason] = useState("");
   const [callBackBusy, setCallBackBusy] = useState(false);
@@ -630,6 +694,29 @@ export function DashboardPage() {
       return n.includes(q) || c.includes(q) || p.includes(q) || m.includes(q) || ct.includes(q);
     });
   }, [pendingDsas, authoritySearch]);
+
+  const filteredMakerDrafts = useMemo(() => {
+    const q = authoritySearch.toLowerCase().trim();
+    if (!q) return makerDrafts;
+    return makerDrafts.filter((draft) => {
+      const name = String(draft.applicant_name || "").toLowerCase();
+      const panVal = String(draft.pan || "").toLowerCase();
+      const mobileVal = String(draft.mobile || "").toLowerCase();
+      const emailVal = String(draft.email || "").toLowerCase();
+      const branchNameVal = String(draft.branch_name || "").toLowerCase();
+      const branchCodeVal = String(draft.branch_code || "").toLowerCase();
+      const makerNameVal = String(draft.updated_by_name || draft.created_by_name || "").toLowerCase();
+      return (
+        name.includes(q) ||
+        panVal.includes(q) ||
+        mobileVal.includes(q) ||
+        emailVal.includes(q) ||
+        branchNameVal.includes(q) ||
+        branchCodeVal.includes(q) ||
+        makerNameVal.includes(q)
+      );
+    });
+  }, [makerDrafts, authoritySearch]);
 
   const branchStats = useMemo(
     () => ({
@@ -1933,7 +2020,7 @@ export function DashboardPage() {
     currentUser.role === "HO Credit Head"
   ) {
     const isChecker = currentUser.role === "Checker";
-    const isMaker = currentUser.role === "Branch User";
+    const isMaker = currentUser.role === "Branch User" || currentUser.role.toLowerCase().includes("maker");
     const roleTitle = isChecker
       ? "Checker"
       : isMaker
@@ -1979,10 +2066,163 @@ export function DashboardPage() {
               {authorityVerificationDsas.length}
             </span>
           </Button>
+          {isMaker && (
+            <Button
+              onClick={() => setAuthorityView("drafts")}
+              size="sm"
+              type="button"
+              variant={authorityView === "drafts" ? "secondary" : "ghost"}
+            >
+              Drafts
+              <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                {filteredMakerDrafts.length}
+              </span>
+            </Button>
+          )}
         </div>
 
         {authorityView === "verificationQueue" ? (
           renderVerificationQueueCard(authorityVerificationDsas)
+        ) : authorityView === "drafts" && isMaker ? (
+          <Card className="shadow-md">
+            <CardHeader className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <h2 className="text-base font-semibold text-slate-950">DSA Onboarding Drafts</h2>
+                <p className="text-sm text-slate-500">
+                  Saved in-progress DSA applications sorted by assigned branch. Resume from where you left off or permanently delete obsolete drafts.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">
+                  {filteredMakerDrafts.length} saved
+                </span>
+                <Link href="/dsa/onboarding">
+                  <Button size="sm" type="button" variant="primary">
+                    <UserPlus className="h-3.5 w-3.5" /> New Onboarding
+                  </Button>
+                </Link>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              {draftsLoading ? (
+                <div className="flex items-center justify-center py-20">
+                  <span className="h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600" />
+                </div>
+              ) : filteredMakerDrafts.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-100 bg-slate-50/70 text-xs font-bold uppercase tracking-wider text-slate-500">
+                        <th className="w-16 px-4 py-3.5 text-center whitespace-nowrap">Sr No.</th>
+                        <th className="px-4 py-3.5 text-left">Partner / Entity</th>
+                        <th className="px-4 py-3.5 text-left whitespace-nowrap">Branch</th>
+                        <th className="px-4 py-3.5 text-left whitespace-nowrap">Contact & PAN</th>
+                        <th className="px-4 py-3.5 text-left whitespace-nowrap">DSA Type</th>
+                        <th className="px-4 py-3.5 text-left whitespace-nowrap">Saved Stage</th>
+                        <th className="px-4 py-3.5 text-left whitespace-nowrap">Last Updated</th>
+                        <th className="px-4 py-3.5 text-right whitespace-nowrap">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredMakerDrafts.map((draft, idx) => {
+                        const stepNames: Record<number, string> = {
+                          1: "DSA Type & Identity",
+                          2: "Address & Premises",
+                          3: "Bank Details",
+                          4: draft.dsa_type === "ENTITY" ? "Entity Stakeholders" : "References",
+                          5: "Document Uploads",
+                          6: "Review & Submit",
+                        };
+                        const stepTitle = stepNames[Number(draft.current_step || 1)] || "In Progress";
+                        return (
+                          <tr key={draft.id} className="hover:bg-slate-50/60 transition-colors">
+                            <td className="px-4 py-4 text-center text-slate-500 font-semibold text-xs">
+                              {idx + 1}
+                            </td>
+                            <td className="px-4 py-4">
+                              <div className="font-semibold text-slate-900">
+                                {draft.applicant_name || "Untitled DSA Application"}
+                              </div>
+                              <div className="text-xs text-slate-500 mt-0.5">
+                                {draft.email || "Email not entered yet"}
+                              </div>
+                            </td>
+                            <td className="px-4 py-4 whitespace-nowrap">
+                              <div className="font-medium text-slate-800 text-xs">
+                                {draft.branch_name || `Branch #${draft.branch_id}`}
+                              </div>
+                              {draft.branch_code ? (
+                                <div className="text-[11px] font-mono text-slate-500">{draft.branch_code}</div>
+                              ) : null}
+                            </td>
+                            <td className="px-4 py-4 whitespace-nowrap">
+                              <div className="font-mono text-xs font-semibold text-slate-800">
+                                {draft.pan || "PAN pending"}
+                              </div>
+                              <div className="text-xs text-slate-500">
+                                {draft.mobile || "Mobile pending"}
+                              </div>
+                            </td>
+                            <td className="px-4 py-4 whitespace-nowrap">
+                              <span className="inline-flex items-center rounded-md bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                                {draft.dsa_type === "ENTITY" ? "Entity" : "Individual"}
+                              </span>
+                            </td>
+                            <td className="px-4 py-4 whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                                <FileText className="h-3 w-3" />
+                                Step {draft.current_step} / 6: {stepTitle}
+                              </span>
+                              {(draft.uploaded_docs_count ?? 0) > 0 ? (
+                                <div className="text-[11px] text-slate-500 mt-1">
+                                  {draft.uploaded_docs_count} document(s) attached
+                                </div>
+                              ) : null}
+                            </td>
+                            <td className="px-4 py-4 whitespace-nowrap text-xs text-slate-600">
+                              <div className="font-medium text-slate-800">
+                                {draft.updated_by_name || draft.created_by_name || "Branch Maker"}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {draft.updated_at ? formatDate(draft.updated_at) : "Recently"}
+                              </div>
+                            </td>
+                            <td className="px-4 py-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
+                                <Link href={`/dsa/onboarding?draftId=${draft.id}`}>
+                                  <Button size="sm" type="button" variant="primary" className="gap-1">
+                                    Resume <ArrowRight className="h-3.5 w-3.5" />
+                                  </Button>
+                                </Link>
+                                <Button
+                                  onClick={() => setDeleteDraftTarget(draft)}
+                                  size="sm"
+                                  type="button"
+                                  variant="outline"
+                                  className="border-rose-200 text-rose-600 hover:bg-rose-50 hover:text-rose-700 gap-1"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  Delete
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="py-16 text-center text-slate-500">
+                  <FileText className="h-10 w-10 mx-auto text-slate-300 mb-3" />
+                  <p className="text-sm font-semibold text-slate-700">No saved onboarding drafts found</p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    When you exit a DSA onboarding journey before submitting, it will appear here for your assigned branch.
+                  </p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         ) : (
         <>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -2333,6 +2573,44 @@ export function DashboardPage() {
                   <RotateCcw className="h-4 w-4" />
                 )}
                 Confirm Call Back
+              </Button>
+            </div>
+          </div>
+        </Modal>
+        <Modal
+          onClose={() => {
+            if (!deleteDraftBusy) setDeleteDraftTarget(null);
+          }}
+          open={Boolean(deleteDraftTarget)}
+          title="Delete Onboarding Draft"
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              Are you sure you want to permanently delete the draft for{" "}
+              <span className="font-semibold text-slate-900">
+                {deleteDraftTarget?.applicant_name || deleteDraftTarget?.pan || "Untitled DSA Application"}
+              </span>{" "}
+              ({deleteDraftTarget?.branch_name || `Branch #${deleteDraftTarget?.branch_id}`})? This action cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                disabled={deleteDraftBusy}
+                onClick={() => setDeleteDraftTarget(null)}
+                size="sm"
+                type="button"
+                variant="secondary"
+              >
+                Cancel
+              </Button>
+              <Button
+                className="bg-rose-600 hover:bg-rose-700 text-white font-bold"
+                disabled={deleteDraftBusy}
+                onClick={confirmDeleteDraft}
+                size="sm"
+                type="button"
+              >
+                {deleteDraftBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                Delete Permanently
               </Button>
             </div>
           </div>

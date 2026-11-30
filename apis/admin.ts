@@ -8,6 +8,8 @@ import type {
   DsaCaseLockResult,
   DsaDocument,
   DsaEligibleUsersResponse,
+  DsaOnboardingDraft,
+  DsaOnboardingDraftSavePayload,
   StateOption,
   DistrictOption,
   BranchOption,
@@ -556,6 +558,94 @@ export const adminApi = {
     });
   },
 
+  listDsaDrafts: async (params?: {
+    search?: string;
+    dsa_type?: string;
+    branch_ids?: number[];
+    branch_code?: string;
+  }): Promise<BackendResponse<{ items: DsaOnboardingDraft[]; total: number }>> => {
+    const { branch_ids, ...rest } = params ?? {};
+    const base = compactParams(rest);
+    const qs =
+      branch_ids && branch_ids.length > 0
+        ? (base ? `${base}&` : "?") + branch_ids.map((id) => `branch_ids[]=${id}`).join("&")
+        : base;
+    return request<BackendResponse<{ items: DsaOnboardingDraft[]; total: number }>>(`/v1/dsa/drafts${qs}`, {
+      method: "GET",
+    });
+  },
+
+  getDsaDraft: async (id: number | string): Promise<BackendResponse<DsaOnboardingDraft>> => {
+    return request<BackendResponse<DsaOnboardingDraft>>(`/v1/dsa/drafts/${id}`, {
+      method: "GET",
+    });
+  },
+
+  createDsaDraft: async (
+    payload: DsaOnboardingDraftSavePayload,
+    options?: { keepalive?: boolean }
+  ): Promise<BackendResponse<DsaOnboardingDraft>> => {
+    return request<BackendResponse<DsaOnboardingDraft>>("/v1/dsa/drafts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      ...(options?.keepalive ? { keepalive: true } : {}),
+    });
+  },
+
+  updateDsaDraft: async (
+    id: number | string,
+    payload: Partial<DsaOnboardingDraftSavePayload>,
+    options?: { keepalive?: boolean }
+  ): Promise<BackendResponse<DsaOnboardingDraft>> => {
+    return request<BackendResponse<DsaOnboardingDraft>>(`/v1/dsa/drafts/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+      ...(options?.keepalive ? { keepalive: true } : {}),
+    });
+  },
+
+  deleteDsaDraft: async (id: number | string): Promise<BackendResponse<null>> => {
+    return request<BackendResponse<null>>(`/v1/dsa/drafts/${id}`, {
+      method: "DELETE",
+    });
+  },
+
+  getSelfDsaDraft: async (draftToken: string): Promise<BackendResponse<DsaOnboardingDraft | null>> => {
+    const qs = `?draft_token=${encodeURIComponent(draftToken)}`;
+    return request<BackendResponse<DsaOnboardingDraft | null>>(`/v1/dsa/self/draft${qs}`, {
+      method: "GET",
+    });
+  },
+
+  createSelfDsaDraft: async (
+    payload: DsaOnboardingDraftSavePayload,
+    options?: { keepalive?: boolean }
+  ): Promise<BackendResponse<DsaOnboardingDraft>> => {
+    return request<BackendResponse<DsaOnboardingDraft>>("/v1/dsa/self/draft", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      ...(options?.keepalive ? { keepalive: true } : {}),
+    });
+  },
+
+  updateSelfDsaDraft: async (
+    payload: DsaOnboardingDraftSavePayload,
+    options?: { keepalive?: boolean }
+  ): Promise<BackendResponse<DsaOnboardingDraft>> => {
+    return request<BackendResponse<DsaOnboardingDraft>>("/v1/dsa/self/draft", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+      ...(options?.keepalive ? { keepalive: true } : {}),
+    });
+  },
+
+  deleteSelfDsaDraft: async (draftToken: string): Promise<BackendResponse<null>> => {
+    const qs = `?draft_token=${encodeURIComponent(draftToken)}`;
+    return request<BackendResponse<null>>(`/v1/dsa/self/draft${qs}`, {
+      method: "DELETE",
+    });
+  },
+
   getDsaConsentDetails: async (token: string): Promise<any> => {
     return request<any>(`/v1/dsa/verify-email/${token}?preview=1`, {
       method: "GET",
@@ -864,6 +954,25 @@ export const adminApi = {
 
   updateDsaProfile: async (idOrCode: number | string, payload: Partial<Dsa> & { action?: string; remarks?: string; query?: string }): Promise<BackendResponse<Dsa>> => {
     return request<BackendResponse<Dsa>>(`/v1/dsa/${idOrCode}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateDsaEntityDetails: async (
+    idOrCode: number | string,
+    payload: {
+      establishment_year?: number | null;
+      key_person_details?: string | null;
+      associate_concerns?: Array<{
+        associate_name?: string;
+        associate_address?: string;
+        associate_constitution?: string;
+        associate_nature_of_business?: string;
+      }>;
+    }
+  ): Promise<BackendResponse<Dsa>> => {
+    return request<BackendResponse<Dsa>>(`/v1/dsa/${idOrCode}/entity-details`, {
       method: "PUT",
       body: JSON.stringify(payload),
     });

@@ -423,6 +423,45 @@ export function useDsa() {
     [toast]
   );
 
+  const updateDsaEntityDetails = useCallback(
+    async (
+      idOrCode: number | string,
+      payload: {
+        establishment_year?: number | null;
+        key_person_details?: string | null;
+        associate_concerns?: Array<{
+          associate_name?: string;
+          associate_address?: string;
+          associate_constitution?: string;
+          associate_nature_of_business?: string;
+        }>;
+      }
+    ) => {
+      setActionLoading(true);
+      try {
+        const response = await adminApi.updateDsaEntityDetails(idOrCode, payload);
+        const normalized = normalizeDsaData(response.data);
+        setCurrentDsa(normalized);
+        toast({
+          title: "Details updated",
+          description: "Associate concerns & entity details updated successfully.",
+          variant: "success",
+        });
+        return normalized;
+      } catch (error: unknown) {
+        toast({
+          title: "Update failed",
+          description: errorMessage(error, "Failed to save associate concerns & entity details."),
+          variant: "warning",
+        });
+        return null;
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [toast]
+  );
+
   const submitMakerApplication = useCallback(
     async (idOrCode: number | string, remarks?: string) => {
       setActionLoading(true);
@@ -1179,6 +1218,7 @@ export function useDsa() {
     fetchDsaDetail,
     createDsa,
     updateDsaProfile,
+    updateDsaEntityDetails,
     submitMakerApplication,
     submitCheckerApplication,
     updateWorkflowAction,
