@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Eye, FileCheck, RefreshCw, Send } from "lucide-react";
+import { Download, Eye, RefreshCw, Send } from "lucide-react";
 import { financeApi } from "@/apis/finance";
 import type { FinalizedCommission } from "@/types/finance";
 import { Button, Card, CardContent, CardHeader, Drawer, StatusBadge } from "@/components/ui/primitives";
@@ -43,6 +43,22 @@ export function CommissionBatchesView({
       alert("Failed to load batch details");
     } finally {
       setDetailLoading(false);
+    }
+  };
+
+  const handleDownloadReport = async (batch: FinalizedCommission) => {
+    try {
+      const { blob, fileName } = await financeApi.downloadCommissionReport(batch.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName || `commission_${batch.id}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Failed to download XLSX report");
     }
   };
 
@@ -113,6 +129,11 @@ export function CommissionBatchesView({
                         <Button size="sm" variant="ghost" onClick={() => openDetails(c.id)}>
                           <Eye className="h-4 w-4" /> View Details
                         </Button>
+                        {c.report_path && (
+                          <Button size="sm" variant="outline" onClick={() => handleDownloadReport(c)}>
+                            <Download className="h-3.5 w-3.5" /> XLSX
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           disabled={generatingForId === c.id}
@@ -155,6 +176,7 @@ export function CommissionBatchesView({
                     <th className="p-2">Customer / A/C</th>
                     <th className="p-2 text-right">Disbursed</th>
                     <th className="p-2 text-right">Commission</th>
+                    <th className="p-2 text-right">TDS</th>
                     <th className="p-2 text-right">Net</th>
                   </tr>
                 </thead>
@@ -168,6 +190,12 @@ export function CommissionBatchesView({
                       </td>
                       <td className="p-2 text-right font-medium">{formatCurrency(Number(it.disbursed_amount))}</td>
                       <td className="p-2 text-right text-emerald-700">{formatCurrency(Number(it.gross_commission))}</td>
+                      <td className="p-2 text-right text-rose-600">
+                        -{formatCurrency(Number(it.tds_amount))}
+                        {it.tds_rate !== undefined && (
+                          <div className="text-[10px] text-slate-400">{Number(it.tds_rate).toFixed(2)}%</div>
+                        )}
+                      </td>
                       <td className="p-2 text-right font-bold text-slate-900">{formatCurrency(Number(it.net_commission))}</td>
                     </tr>
                   ))}

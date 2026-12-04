@@ -9,12 +9,14 @@ import { CommissionRunView } from "@/components/finance/CommissionRunView";
 import { CommissionBatchesView } from "@/components/finance/CommissionBatchesView";
 import { InvoicesView } from "@/components/finance/InvoicesView";
 import { CbsReconciliationView } from "@/components/finance/CbsReconciliationView";
+import { LowerTdsCertificatesView } from "@/components/finance/LowerTdsCertificatesView";
+import { QuarterlyTdsCertificatesView } from "@/components/finance/QuarterlyTdsCertificatesView";
 import type { CommissionPeriod } from "@/types/finance";
 
 export function FinanceDashboard({
   initialTab = "invoices",
 }: {
-  initialTab?: "periods" | "run" | "batches" | "invoices" | "cbs";
+  initialTab?: "periods" | "run" | "batches" | "invoices" | "cbs" | "tds-certificates" | "quarterly-form16a";
 }) {
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [selectedPeriodForRun, setSelectedPeriodForRun] = useState<CommissionPeriod | null>(null);
@@ -30,6 +32,8 @@ export function FinanceDashboard({
     ? [
         { label: "My Invoices", value: "invoices" },
         { label: "Commission Batches", value: "batches" },
+        { label: "Lower TDS Certificates", value: "tds-certificates" },
+        { label: "Quarterly Form 16A", value: "quarterly-form16a" },
       ]
     : [
         { label: "Invoices & Payouts", value: "invoices" },
@@ -37,6 +41,8 @@ export function FinanceDashboard({
         { label: "Run Commission", value: "run" },
         { label: "Finalized Batches", value: "batches" },
         { label: "CBS Reconciliation", value: "cbs" },
+        { label: "Lower TDS Certificates", value: "tds-certificates" },
+        { label: "Quarterly Form 16A", value: "quarterly-form16a" },
       ];
 
   const handleSelectPeriodForRun = (period: CommissionPeriod) => {
@@ -78,6 +84,8 @@ export function FinanceDashboard({
           <CommissionBatchesView onInvoicesGenerated={() => setActiveTab("invoices")} />
         )}
         {activeTab === "cbs" && !isDsa && <CbsReconciliationView />}
+        {activeTab === "tds-certificates" && <LowerTdsCertificatesView isDsaUser={isDsa} />}
+        {activeTab === "quarterly-form16a" && <QuarterlyTdsCertificatesView isDsaUser={isDsa} />}
       </div>
     </div>
   );

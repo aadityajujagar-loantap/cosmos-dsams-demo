@@ -1,4 +1,4 @@
-import { request } from "@/apis/client";
+import { request, requestBlob } from "@/apis/client";
 import type {
   ApiResponse,
   BranchOption,
@@ -6,10 +6,13 @@ import type {
   CbsSyncResult,
   CommissionPeriod,
   CommissionPreview,
+  DsaDropdownOption,
   DsaInvoice,
   EligibleDisbursementsData,
   FinalizedCommission,
+  LowerTdsCertificate,
   PaginatedResponse,
+  QuarterlyTdsCertificate,
 } from "@/types/finance";
 
 export const financeApi = {
@@ -203,5 +206,91 @@ export const financeApi = {
     if (params?.page) qs.append("page", String(params.page));
     const endpoint = `v1/cbs/disbursement-events${qs.toString() ? `?${qs.toString()}` : ""}`;
     return request<ApiResponse<PaginatedResponse<CbsDisbursementEvent>>>(endpoint);
+  },
+
+  // ── Commission Report & Lower TDS Certificates ─────────────────────────────────
+  async downloadCommissionReport(id: number): Promise<{ blob: Blob; fileName?: string }> {
+    return requestBlob(`v1/commissions/${id}/report`, { method: "GET" });
+  },
+
+  async getDsasDropdown(): Promise<ApiResponse<DsaDropdownOption[]>> {
+    return request<ApiResponse<DsaDropdownOption[]>>("dsas/dropdown", { method: "GET" });
+  },
+
+  async getLowerTdsCertificates(params?: {
+    dsa_code?: string;
+    financial_year?: string;
+    status?: string;
+    search?: string;
+    per_page?: number;
+    page?: number;
+  }): Promise<ApiResponse<PaginatedResponse<LowerTdsCertificate>>> {
+    const qs = new URLSearchParams();
+    if (params?.dsa_code) qs.append("dsa_code", params.dsa_code);
+    if (params?.financial_year) qs.append("financial_year", params.financial_year);
+    if (params?.status) qs.append("status", params.status);
+    if (params?.search) qs.append("search", params.search);
+    if (params?.per_page) qs.append("per_page", String(params.per_page));
+    if (params?.page) qs.append("page", String(params.page));
+    const endpoint = `v1/tds/lower-certificates${qs.toString() ? `?${qs.toString()}` : ""}`;
+    return request<ApiResponse<PaginatedResponse<LowerTdsCertificate>>>(endpoint);
+  },
+
+  async uploadLowerTdsCertificate(formData: FormData): Promise<ApiResponse<LowerTdsCertificate>> {
+    return request<ApiResponse<LowerTdsCertificate>>("v1/tds/lower-certificates", {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  async verifyLowerTdsCertificate(
+    id: number,
+    data: { status: "VERIFIED" | "REJECTED"; remarks?: string },
+  ): Promise<ApiResponse<LowerTdsCertificate>> {
+    return request<ApiResponse<LowerTdsCertificate>>(`v1/tds/lower-certificates/${id}/verify`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  async downloadLowerTdsCertificate(id: number): Promise<{ blob: Blob; fileName?: string }> {
+    return requestBlob(`v1/tds/lower-certificates/${id}/download`, { method: "GET" });
+  },
+
+  // ── Quarterly TDS Certificates (Form 16A) ──────────────────────────────────────
+  async getQuarterlyTdsCertificates(params?: {
+    dsa_code?: string;
+    financial_year?: string;
+    quarter?: string;
+    search?: string;
+    per_page?: number;
+    page?: number;
+  }): Promise<ApiResponse<PaginatedResponse<QuarterlyTdsCertificate>>> {
+    const qs = new URLSearchParams();
+    if (params?.dsa_code) qs.append("dsa_code", params.dsa_code);
+    if (params?.financial_year) qs.append("financial_year", params.financial_year);
+    if (params?.quarter) qs.append("quarter", params.quarter);
+    if (params?.search) qs.append("search", params.search);
+    if (params?.per_page) qs.append("per_page", String(params.per_page));
+    if (params?.page) qs.append("page", String(params.page));
+    const endpoint = `v1/tds/quarterly-certificates${qs.toString() ? `?${qs.toString()}` : ""}`;
+    return request<ApiResponse<PaginatedResponse<QuarterlyTdsCertificate>>>(endpoint);
+  },
+
+  async uploadQuarterlyTdsCertificate(formData: FormData): Promise<ApiResponse<QuarterlyTdsCertificate>> {
+    return request<ApiResponse<QuarterlyTdsCertificate>>("v1/tds/quarterly-certificates", {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  async downloadQuarterlyTdsCertificate(id: number): Promise<{ blob: Blob; fileName?: string }> {
+    return requestBlob(`v1/tds/quarterly-certificates/${id}/download`, { method: "GET" });
+  },
+
+  async deleteQuarterlyTdsCertificate(id: number): Promise<ApiResponse<null>> {
+    return request<ApiResponse<null>>(`v1/tds/quarterly-certificates/${id}`, {
+      method: "DELETE",
+    });
   },
 };

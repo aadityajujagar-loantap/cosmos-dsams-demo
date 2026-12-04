@@ -116,7 +116,9 @@ export interface CommissionLineItem {
   disbursed_amount: number | string;
   disbursement_date: string;
   gross_commission: number | string;
+  tds_rate?: number | string;
   tds_amount: number | string;
+  tds_rule_applied?: string | null;
   net_commission: number | string;
   rate_type: string;
   commission_rate: number | string;
@@ -132,11 +134,16 @@ export interface CommissionLineItem {
 export interface FinalizedCommission {
   id: number;
   commission_period_id: number;
+  dsa_profile_id?: number | null;
+  dsa_code?: string | null;
   branch_id: string;
+  sub_region_code?: string | null;
+  state?: string | null;
   total_disbursed_amount: number | string;
   total_commission_amount: number | string;
   total_tds_amount: number | string;
   net_payable_amount: number | string;
+  report_path?: string | null;
   status: "COMPUTED" | "FINALIZED";
   calculated_by: number;
   calculated_at: string;
@@ -172,7 +179,9 @@ export interface DsaInvoiceItem {
   disbursed_amount: number | string;
   disbursement_date: string;
   gross_commission: number | string;
+  tds_rate?: number | string;
   tds_amount: number | string;
+  tds_rule_applied?: string | null;
   net_commission: number | string;
   lead?: {
     id: number;
@@ -245,4 +254,78 @@ export interface CbsSyncResult {
   matched: number;
   unmatched: number;
   events: CbsDisbursementEvent[];
+}
+
+export type LowerTdsCertificateStatus = "PENDING" | "VERIFIED" | "REJECTED";
+
+export interface LowerTdsCertificate {
+  id: number;
+  dsa_id: number;
+  dsa_code: string;
+  certificate_no: string;
+  financial_year: string;
+  tds_rate: number | string;
+  valid_from: string;
+  valid_to: string;
+  file_name: string;
+  file_path: string;
+  file_size?: number | null;
+  status: LowerTdsCertificateStatus;
+  remarks?: string | null;
+  uploaded_by?: number | null;
+  uploaded_by_type?: "dsa" | "bank" | string;
+  verified_by?: number | null;
+  verified_at?: string | null;
+  is_expired?: boolean;
+  created_at?: string;
+  dsa?: {
+    id: number;
+    code?: string;
+    dsa_code?: string;
+    first_name?: string;
+    last_name?: string;
+    entity_name?: string;
+    contact_person?: string;
+  } | null;
+  uploader?: { id: number; name: string; email?: string } | null;
+  verifier?: { id: number; name: string; email?: string } | null;
+}
+
+export interface DsaDropdownOption {
+  id: number;
+  dsa_code: string;
+  name: string;
+  label: string;
+  mobile?: string;
+}
+
+export type QuarterCode = "Q1" | "Q2" | "Q3" | "Q4";
+
+export interface QuarterlyTdsCertificate {
+  id: number;
+  dsa_id: number;
+  dsa_code: string;
+  financial_year: string;
+  quarter: QuarterCode | string;
+  quarter_label?: string;
+  version: number;
+  certificate_no?: string | null;
+  tan_no?: string | null;
+  file_name: string;
+  file_path: string;
+  file_size?: number | null;
+  remarks?: string | null;
+  uploaded_by?: number | null;
+  uploaded_at?: string | null;
+  created_at?: string;
+  dsa?: {
+    id: number;
+    code?: string;
+    dsa_code?: string;
+    first_name?: string;
+    last_name?: string;
+    entity_name?: string;
+    contact_person?: string;
+  } | null;
+  uploader?: { id: number; name: string; email?: string } | null;
 }
