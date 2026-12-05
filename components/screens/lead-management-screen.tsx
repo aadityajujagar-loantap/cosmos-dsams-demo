@@ -741,7 +741,10 @@ export function LeadManagementScreen() {
   const [loanAccountError, setLoanAccountError] = useState<string | null>(null);
   const [hasDeviation, setHasDeviation] = useState<string>("No");
   const [deviationType, setDeviationType] = useState<string>("");
-  const [deviationCount, setDeviationCount] = useState<number | string>(1);
+  const [deviationOptions, setDeviationOptions] = useState<any[]>([]);
+  const [loadingDeviationOptions, setLoadingDeviationOptions] = useState(false);
+  const [selectedDeviations, setSelectedDeviations] = useState<string[]>([]);
+  const [deviationSearch, setDeviationSearch] = useState("");
 
   // Separate static master data loading (fetches ONCE)
   const [masterLoaded, setMasterLoaded] = useState(false);
@@ -1453,6 +1456,38 @@ const setFilters = (newFilters: {
     );
   };
 
+  const loadDeviationOptions = useCallback(async (typeValue: string) => {
+    if (!typeValue) {
+      setDeviationOptions([]);
+      return;
+    }
+    try {
+      setLoadingDeviationOptions(true);
+      const res = await getMasterValues({ group: "deviation_item", deviation_type: typeValue });
+      const items = res?.data || res || [];
+      setDeviationOptions(Array.isArray(items) ? items : []);
+    } catch (err) {
+      console.error("Failed to load deviation list:", err);
+      setDeviationOptions([]);
+    } finally {
+      setLoadingDeviationOptions(false);
+    }
+  }, []);
+
+  const filteredDeviationOptions = useMemo(() => {
+    const q = deviationSearch.trim().toLowerCase();
+    if (!q) return deviationOptions;
+    return deviationOptions.filter((opt: any) =>
+      String(opt.meta_value || opt.meta_key || "").toLowerCase().includes(q)
+    );
+  }, [deviationOptions, deviationSearch]);
+
+  const toggleDeviationItem = (label: string) => {
+    setSelectedDeviations((prev) =>
+      prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label]
+    );
+  };
+
   const openDisbursementModal = (lead: LeadData) => {
     setSelectedLead(lead);
     const sancAmt = lead.sanction_amount || lead.loan_amount_required || 0;
@@ -1462,23 +1497,27 @@ const setFilters = (newFilters: {
     setLoanAccountError(null);
     setHasDeviation("No");
     setDeviationType("");
-    setDeviationCount(1);
+    setDeviationOptions([]);
+    setSelectedDeviations([]);
+    setDeviationSearch("");
+    if (!masterLoaded && !masterLoading) {
+      loadStaticMasterData();
+    }
     setIsDisburseModalOpen(true);
   };
 
-  const isAllowedFinancial = (deviationType || "").toLowerCase().trim() === "allowed financial" ||
-    ((deviationType || "").toLowerCase().includes("allowed") && !(deviationType || "").toLowerCase().includes("not-allowed"));
-
   const executeDisburseSubmit = async () => {
     if (!selectedLead) return;
+    const isDeviationYes = hasDeviation === "Yes";
     try {
       const res = await disburseLead(selectedLead.id!, {
         disbursed_amount: Number(disbursedAmount),
         disbursement_date: disbursementDate,
         loan_account_no: loanAccountNo.trim(),
-        has_deviation: hasDeviation === "Yes",
-        deviation_type: hasDeviation === "Yes" ? deviationType : null,
-        deviation_count: hasDeviation === "Yes" && isAllowedFinancial ? (Number(deviationCount) || 1) : null,
+        has_deviation: isDeviationYes,
+        deviation_type: isDeviationYes ? deviationType : null,
+        deviation_items: isDeviationYes ? selectedDeviations : [],
+        deviation_count: isDeviationYes ? selectedDeviations.length : null,
       });
       if (res?.status === "success") {
         toast({ title: "Success", description: "Loan disbursed successfully", variant: "success" });
@@ -1515,12 +1554,9 @@ const setFilters = (newFilters: {
       return;
     }
 
-    if (hasDeviation === "Yes" && isAllowedFinancial) {
-      const count = Number(deviationCount);
-      if (!count || count < 1) {
-        toast({ title: "Validation Error", description: "Please enter a valid Deviation Count (at least 1)", variant: "error" });
-        return;
-      }
+    if (hasDeviation === "Yes" && selectedDeviations.length < 1) {
+      toast({ title: "Validation Error", description: "Please select at least one deviation from Deviation List", variant: "error" });
+      return;
     }
 
     confirmAction(
@@ -3203,9 +3239,18 @@ const setFilters = (newFilters: {
                               <td className="p-2.5 font-mono text-slate-600">{f.loan_account_no || "N/A"}</td>
                               <td className="p-2.5">
                                 {f.has_deviation ? (
-                                  <span className="text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-bold text-[10px]">
-                                    {f.deviation_type || "Yes"}{f.deviation_count ? ` (${f.deviation_count})` : ""}
-                                  </span>
+                                  <div className="space-y-1">
+                                    <span className="inline-block text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-bold text-[10px]">
+                                      {f.deviation_type || "Yes"}{f.deviation_count ? ` (${f.deviation_count})` : ""}
+                                    </span>
+                                    {Array.isArray(f.deviation_items) && f.deviation_items.length > 0 && (
+                                      <ul className="list-disc pl-3.5 text-[11px] text-slate-600 font-normal space-y-0.5">
+                                        {f.deviation_items.map((item, idx) => (
+                                          <li key={idx}>{item}</li>
+                                        ))}
+                                      </ul>
+                                    )}
+                                  </div>
                                 ) : (
                                   <span className="text-slate-400">None</span>
                                 )}
@@ -3603,69 +3648,160 @@ const setFilters = (newFilters: {
             {loanAccountError && <p className="text-rose-600 font-semibold text-xs mt-1.5">{loanAccountError}</p>}
           </div>
 
-          <div className={cn(
-            "grid gap-3 bg-amber-50/60 p-4 rounded-xl border border-amber-200/80 items-start",
-            hasDeviation === "Yes" && isAllowedFinancial ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-1 sm:grid-cols-2"
-          )}>
-            <div>
-              <label className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 whitespace-nowrap h-4 flex items-center">
-                Has Deviation? *
-              </label>
-              <Select
-                value={hasDeviation}
-                onChange={(e) => {
-                  setHasDeviation(e.target.value);
-                  if (e.target.value === "No") {
-                    setDeviationType("");
-                    setDeviationCount(1);
-                  }
-                }}
-                buttonClassName="border-amber-200 focus:border-amber-500 focus:ring-amber-500/20"
-              >
-                <option value="No">No</option>
-                <option value="Yes">Yes</option>
-              </Select>
-            </div>
-
-            {hasDeviation === "Yes" && (
+          <div className="space-y-3 bg-amber-50/60 p-4 rounded-xl border border-amber-200/80">
+            <div className={cn(
+              "grid gap-3 items-start",
+              hasDeviation === "Yes" ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-1"
+            )}>
               <div>
                 <label className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 whitespace-nowrap h-4 flex items-center">
-                  Deviation Type *
+                  Has Deviation? *
                 </label>
                 <Select
-                  value={deviationType}
-                  required={hasDeviation === "Yes"}
+                  value={hasDeviation}
                   onChange={(e) => {
-                    setDeviationType(e.target.value);
-                    if (!e.target.value.toLowerCase().includes("allowed") || e.target.value.toLowerCase().includes("not-allowed")) {
-                      setDeviationCount(1);
+                    const nextVal = e.target.value;
+                    setHasDeviation(nextVal);
+                    if (nextVal === "No") {
+                      setDeviationType("");
+                      setDeviationOptions([]);
+                      setSelectedDeviations([]);
+                      setDeviationSearch("");
                     }
                   }}
                   buttonClassName="border-amber-200 focus:border-amber-500 focus:ring-amber-500/20"
                 >
-                  <option value="">-- Select Deviation Type --</option>
-                  <option value="Non-Financial">Non-Financial</option>
-                  <option value="Allowed Financial">Allowed Financial</option>
-                  <option value="Not-allowed Financial">Not-allowed Financial</option>
+                  <option value="No">No</option>
+                  <option value="Yes">Yes</option>
                 </Select>
               </div>
-            )}
 
-            {hasDeviation === "Yes" && isAllowedFinancial && (
-              <div>
-                <label className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 whitespace-nowrap h-4 flex items-center">
-                  Deviation Count *
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  step={1}
-                  required
-                  value={deviationCount}
-                  onChange={(e) => setDeviationCount(e.target.value)}
-                  className="w-full h-10 rounded-lg border border-amber-200 bg-white px-3 text-sm text-slate-900 shadow-2xs hover:border-amber-300 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 transition-all font-mono"
-                  placeholder="e.g. 1"
-                />
+              {hasDeviation === "Yes" && (
+                <div>
+                  <label className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 whitespace-nowrap h-4 flex items-center">
+                    Deviation Type *
+                  </label>
+                  <Select
+                    value={deviationType}
+                    required={hasDeviation === "Yes"}
+                    onChange={(e) => {
+                      const nextType = e.target.value;
+                      setDeviationType(nextType);
+                      setSelectedDeviations([]);
+                      setDeviationSearch("");
+                      loadDeviationOptions(nextType);
+                    }}
+                    buttonClassName="border-amber-200 focus:border-amber-500 focus:ring-amber-500/20"
+                  >
+                    <option value="">-- Select Deviation Type --</option>
+                    {(deviationTypes.length > 0
+                      ? deviationTypes.map((dt: any) => dt.meta_value || dt.meta_key)
+                      : ["Non-Financial", "Allowed Financial", "Not-allowed Financial"]
+                    ).map((label: string) => (
+                      <option key={label} value={label}>{label}</option>
+                    ))}
+                  </Select>
+                </div>
+              )}
+
+              {hasDeviation === "Yes" && (
+                <div>
+                  <label className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 whitespace-nowrap h-4 flex items-center">
+                    Deviation Count *
+                  </label>
+                  <input
+                    type="number"
+                    readOnly
+                    value={selectedDeviations.length}
+                    className="w-full h-10 rounded-lg border border-amber-200 bg-amber-100/60 px-3 text-sm text-amber-950 shadow-2xs font-mono font-bold cursor-not-allowed"
+                    title="Automatically calculated from selected deviations"
+                  />
+                </div>
+              )}
+            </div>
+
+            {hasDeviation === "Yes" && deviationType && (
+              <div className="space-y-2 pt-2 border-t border-amber-200/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
+                    Deviation List *
+                  </label>
+                  <div className="flex items-center gap-2 text-xs">
+                    {selectedDeviations.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDeviations([])}
+                        className="font-medium text-amber-800 hover:text-amber-950 hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-900">
+                      {selectedDeviations.length} of {deviationOptions.length} selected
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-amber-200 bg-white overflow-hidden">
+                  {deviationOptions.length > 4 && (
+                    <div className="p-2 border-b border-slate-100 bg-slate-50/60">
+                      <div className="relative">
+                        <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={deviationSearch}
+                          onChange={(e) => setDeviationSearch(e.target.value)}
+                          placeholder="Search deviations..."
+                          className="h-8 w-full rounded-md border border-slate-200 bg-white pl-8 pr-7 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-amber-500"
+                        />
+                        {deviationSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setDeviationSearch("")}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {loadingDeviationOptions ? (
+                    <div className="p-4 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600" />
+                      Loading deviations...
+                    </div>
+                  ) : filteredDeviationOptions.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-slate-400">
+                      No deviations found for selected type.
+                    </div>
+                  ) : (
+                    <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
+                      {filteredDeviationOptions.map((opt: any) => {
+                        const label = String(opt.meta_value || opt.meta_key);
+                        const checked = selectedDeviations.includes(label);
+                        return (
+                          <label
+                            key={opt.meta_key || label}
+                            className={cn(
+                              "flex items-start gap-2.5 px-3 py-2 text-xs cursor-pointer transition-colors",
+                              checked ? "bg-amber-50/80 text-amber-950 font-semibold" : "text-slate-700 hover:bg-slate-50"
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleDeviationItem(label)}
+                              className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
+                            />
+                            <span className="leading-snug">{label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

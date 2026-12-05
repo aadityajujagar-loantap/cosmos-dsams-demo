@@ -10,6 +10,7 @@ export interface LeadFacility {
   has_deviation?: boolean;
   deviation_type?: string;
   deviation_count?: number;
+  deviation_items?: string[];
   status?: string;
 }
 
@@ -175,6 +176,7 @@ export const disburseLead = async (id: string | number, disbursementData: {
   has_deviation?: boolean;
   deviation_type?: string | null;
   deviation_count?: number | null;
+  deviation_items?: string[] | null;
   facilities?: LeadFacility[];
   remarks?: string;
 }): Promise<any> => {
