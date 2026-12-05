@@ -194,14 +194,14 @@ export function UsersPage() {
   async function loadUsers() {
     setLoading(true);
     try {
-      const [page, roleList, branchRes, regionRes, subRegionRes] = await Promise.all([
-        adminApi.getUsersPage({ per_page: 100, status: statusFilter || undefined }),
+      const [usersList, roleList, branchRes, regionRes, subRegionRes] = await Promise.all([
+        adminApi.getAllUsers({ status: statusFilter || undefined }),
         adminApi.getRoles(),
         adminApi.getBranchesDropdown().catch(() => adminApi.getAdminBranchesDropdown()).catch(() => ({ data: [] })),
         adminApi.getAdminRegionsDropdown().catch(() => adminApi.getRegionsDropdown()).catch(() => ({ data: [] })),
         adminApi.getAdminSubRegionsDropdown().catch(() => adminApi.getSubRegionsDropdown()).catch(() => ({ data: [] })),
       ]);
-      setRows(page.data.map(userToRow));
+      setRows(usersList.map(userToRow));
       setRoles(roleList);
       if (branchRes && Array.isArray((branchRes as any).data)) {
         setBranches((branchRes as any).data);
