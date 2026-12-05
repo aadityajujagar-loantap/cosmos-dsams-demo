@@ -95,6 +95,7 @@ interface ApiEnvelope<T> {
 }
 
 export interface UserListParams {
+  all?: boolean;
   page?: number;
   per_page?: number;
   status?: "active" | "deactivated";
@@ -198,7 +199,32 @@ export const adminApi = {
    * Get list of users (Admin Panel)
    */
   getUsers: (): Promise<User[]> => {
-    return adminApi.getUsersPage({ per_page: 100 }).then((page) => page.data);
+    return adminApi.getAllUsers();
+  },
+
+  /**
+   * Fetch all users across backend pagination without an artificial 100-row cap
+   */
+  getAllUsers: async (params?: Omit<UserListParams, "page" | "per_page">): Promise<User[]> => {
+    const firstPage = await adminApi.getUsersPage({
+      ...params,
+      per_page: 1000000,
+      all: true,
+      page: 1,
+    });
+    const collected = [...(firstPage.data ?? [])];
+    const totalPages = Math.max(1, Number(firstPage.last_page ?? 1));
+    if (totalPages > 1) {
+      const restPages = await Promise.all(
+        Array.from({ length: totalPages - 1 }, (_, i) =>
+          adminApi.getUsersPage({ ...params, per_page: firstPage.per_page || 1000000, page: i + 2 })
+        )
+      );
+      for (const p of restPages) {
+        collected.push(...(p.data ?? []));
+      }
+    }
+    return collected;
   },
 
   /**
