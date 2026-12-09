@@ -1,11 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Calculator, AlertCircle } from "lucide-react";
+import { AlertCircle, Info } from "lucide-react";
 import { financeApi } from "@/apis/finance";
-import type { BranchOption, CommissionPeriod, CommissionPreview, EligibleDisbursement } from "@/types/finance";
+import type { BranchOption, CommissionPeriod, EligibleDisbursement } from "@/types/finance";
 import { Button, Card, CardContent, CardHeader, Select, Label } from "@/components/ui/primitives";
-import { CommissionPreviewModal } from "@/components/finance/CommissionPreviewModal";
 import { EligibleDisbursementsTable } from "@/components/finance/EligibleDisbursementsTable";
 import { formatDate } from "@/lib/utils";
 
@@ -22,10 +21,6 @@ export function CommissionRunView({
   const [selectedBranch, setSelectedBranch] = useState<string>("");
   const [disbursements, setDisbursements] = useState<EligibleDisbursement[]>([]);
   const [loadingEligible, setLoadingEligible] = useState(false);
-  const [preview, setPreview] = useState<CommissionPreview | null>(null);
-  const [computing, setComputing] = useState(false);
-  const [previewModalOpen, setPreviewModalOpen] = useState(false);
-  const [finalizing, setFinalizing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -62,59 +57,29 @@ export function CommissionRunView({
     });
   }, [selectedPeriodId, selectedBranch]);
 
-  const handleComputePreview = async () => {
-    if (!selectedPeriodId || !selectedBranch) return;
-    setComputing(true);
-    setError(null);
-    try {
-      const res = await financeApi.computeCommissionPreview({
-        period_id: Number(selectedPeriodId),
-        branch_id: selectedBranch,
-      });
-      setPreview(res.data);
-      setPreviewModalOpen(true);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Computation failed");
-    } finally {
-      setComputing(false);
-    }
-  };
-
-  const handleFinalize = async () => {
-    if (!selectedPeriodId || !selectedBranch) return;
-    setFinalizing(true);
-    try {
-      await financeApi.finalizeCommission({
-        period_id: Number(selectedPeriodId),
-        branch_id: selectedBranch,
-      });
-      setPreviewModalOpen(false);
-      alert("Commission batch finalized successfully!");
-      onFinalized?.();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Finalization failed");
-    } finally {
-      setFinalizing(false);
-    }
-  };
-
   return (
     <div className="space-y-4">
+      <div className="p-3 bg-sky-50 text-sky-900 text-xs rounded-lg border border-sky-200 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Info className="h-4 w-4 shrink-0 text-sky-600" />
+          <span>
+            Manual branch computation is retired. Monthly DSA commissions are calculated automatically by the Monthly CRON job (<code>commission:calculate-monthly</code>) and appear under Finalized Batches.
+          </span>
+        </div>
+        {onFinalized && (
+          <Button type="button" variant="outline" size="sm" onClick={onFinalized}>
+            View Finalized Batches
+          </Button>
+        )}
+      </div>
+
       <Card>
         <CardHeader>
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900">Run Monthly Commission Calculation</h3>
-              <p className="text-xs text-slate-500">
-                Select a completed billing period and branch to review eligible loan disbursements and compute preview.
-              </p>
-            </div>
-            <Button
-              disabled={!selectedPeriodId || !selectedBranch || computing || disbursements.length === 0}
-              onClick={handleComputePreview}
-            >
-              <Calculator className="h-4 w-4" /> {computing ? "Computing..." : "Dry-Run Preview"}
-            </Button>
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">Eligible Loan Disbursements (Read-Only Review)</h3>
+            <p className="text-xs text-slate-500">
+              Select a completed billing period and branch to inspect eligible loan disbursements awaiting monthly CRON batching.
+            </p>
           </div>
         </CardHeader>
         <CardContent>
@@ -162,14 +127,6 @@ export function CommissionRunView({
           <EligibleDisbursementsTable disbursements={disbursements} loading={loadingEligible} />
         </CardContent>
       </Card>
-
-      <CommissionPreviewModal
-        open={previewModalOpen}
-        onClose={() => setPreviewModalOpen(false)}
-        preview={preview}
-        finalizing={finalizing}
-        onFinalize={handleFinalize}
-      />
     </div>
   );
 }

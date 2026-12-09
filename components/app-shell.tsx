@@ -82,10 +82,23 @@ function isSuperAdminRole(role?: string | null): boolean {
   return normalized === "superadmin" || normalized === "admin";
 }
 
+function hasAdminPanelRole(): boolean {
+  const roles = authService.getRoles().map((r) => r.toLowerCase());
+  return roles.includes("super_admin") || roles.includes("admin");
+}
+
 function isPathAllowedForRole(role: string, pathname: string) {
   // Dashboard routes allowed for all authenticated users
   if (pathname === "/" || pathname === "/dashboard") {
     return true;
+  }
+
+  // Commission & TDS Configuration is strictly restricted to Admin and Super Admin
+  if (
+    pathname === "/administration/commission-tds-config" ||
+    pathname.startsWith("/administration/commission-tds-config/")
+  ) {
+    return hasAdminPanelRole();
   }
 
   // DSA Management page is strictly restricted to Super Admin
@@ -533,7 +546,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               ? [{ href: "/dsa/management", icon: Users, label: "DSA Management" }]
               : []),
             { href: "/dsa/onboarding", icon: UserPlus, label: "Onboard DSA" },
-            { href: "/dsa/product-setting", icon: Settings, label: "Product Setting" },
           ],
           label: "Partners",
         },
@@ -572,6 +584,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                   { href: "/administration/branch-roles", icon: ShieldCheck, label: "Branch Roles" },
                   { href: "/administration/user-branch-mappings", icon: Users, label: "User Branch Mappings" },
                   { href: "/administration/master-values", icon: Settings, label: "Master Values" },
+                  ...(mounted && hasAdminPanelRole()
+                    ? [
+                        {
+                          href: "/administration/commission-tds-config",
+                          icon: Settings,
+                          label: "Commission & TDS Config",
+                        },
+                      ]
+                    : []),
                 ],
                 label: "Administration",
               },
@@ -702,7 +723,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         },
       ];
     }
-  }, [currentUser]);
+  }, [currentUser, mounted]);
 
   const notificationRows = useMemo(() => {
     if (!currentUser) return [];

@@ -5,7 +5,6 @@ import type {
   CbsDisbursementEvent,
   CbsSyncResult,
   CommissionPeriod,
-  CommissionPreview,
   DsaDropdownOption,
   DsaInvoice,
   EligibleDisbursementsData,
@@ -66,27 +65,7 @@ export const financeApi = {
     );
   },
 
-  // ── Commission Calculation & Finalization ──────────────────────────────────────
-  async computeCommissionPreview(data: {
-    period_id: number;
-    branch_id: string;
-  }): Promise<ApiResponse<CommissionPreview>> {
-    return request<ApiResponse<CommissionPreview>>("v1/commissions/compute", {
-      method: "POST",
-      body: JSON.stringify(data),
-    });
-  },
-
-  async finalizeCommission(data: {
-    period_id: number;
-    branch_id: string;
-  }): Promise<ApiResponse<FinalizedCommission>> {
-    return request<ApiResponse<FinalizedCommission>>("v1/commissions", {
-      method: "POST",
-      body: JSON.stringify(data),
-    });
-  },
-
+  // ── Commission Batches ─────────────────────────────────────────────────────────
   async getCommissionsList(params?: {
     period_id?: number;
     branch_id?: string;
