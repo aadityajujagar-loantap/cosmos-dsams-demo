@@ -671,10 +671,12 @@ export function LeadManagementScreen() {
   const [verifyingPan, setVerifyingPan] = useState(false);
   const [panVerified, setPanVerified] = useState(false);
   const [panMessage, setPanMessage] = useState<string | null>(null);
-  const [isMobileFromPan, setIsMobileFromPan] = useState(false);
-  // Tracks which fields PAN fetch actually returned non-empty values for.
-  // Only those fields get locked — fields blank in PAN response stay editable.
-  const [panFilledFields, setPanFilledFields] = useState<Set<string>>(new Set());
+  const [panMeta, setPanMeta] = useState<{
+    panStatus?: string;
+    nameMatch?: string;
+    dobMatch?: string;
+    seedingStatus?: string;
+  } | null>(null);
 
   // Mobile OTP State
   const [sendingOtp, setSendingOtp] = useState(false);
@@ -917,105 +919,78 @@ const setFilters = (newFilters: {
 
   const handleVerifyPan = async () => {
     const pan = (createForm.pan_no || "").trim().toUpperCase();
-    if (!pan || pan.length !== 10) {
-      setPanMessage("Enter a valid 10-character PAN number");
+    if (!pan || !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(pan)) {
+      setPanMessage("Enter a valid 10-character PAN number (e.g., ABCDE1234F)");
       setPanVerified(false);
+      setPanMeta(null);
+      return;
+    }
+
+    const fullName =
+      [createForm.first_name, createForm.middle_name, createForm.last_name]
+        .map((s) => (s || "").trim())
+        .filter(Boolean)
+        .join(" ") || (createForm.entity_name || "").trim();
+
+    if (!fullName) {
+      setPanMessage("Please enter Applicant Name (First & Last Name) before verifying PAN.");
+      setPanVerified(false);
+      setPanMeta(null);
+      return;
+    }
+
+    const dob = (createForm.dob || createForm.doi || "").trim();
+    if (!dob) {
+      setPanMessage("Please enter Date of Birth before verifying PAN.");
+      setPanVerified(false);
+      setPanMeta(null);
       return;
     }
 
     try {
       setVerifyingPan(true);
       setPanMessage(null);
-      const res = await verifyPanAdvance(pan);
+      setPanMeta(null);
+
+      const res = await verifyPanAdvance(pan, {
+        name: fullName,
+        dob,
+        provider: "isolve_nsdl",
+      });
       const detailsData = res?.data?.details?.data || res?.data?.details || res?.data || {};
-      const statusSuccess = res?.success || res?.data?.status === "SUCCESS";
+      const panStatus = String(detailsData?.pan_status || "").toUpperCase().trim();
+      const statusSuccess = Boolean(
+        res?.success &&
+        res?.data?.status === "SUCCESS" &&
+        panStatus === "E"
+      );
+
+      setPanMeta(
+        panStatus || detailsData?.name_match || detailsData?.dob_match
+          ? {
+              panStatus: panStatus || undefined,
+              nameMatch: detailsData?.name_match || undefined,
+              dobMatch: detailsData?.dob_match || undefined,
+              seedingStatus: detailsData?.seeding_status || undefined,
+            }
+          : null
+      );
 
       if (statusSuccess) {
         setPanVerified(true);
-        setPanMessage("✓ PAN verified successfully. Details pre-filled below.");
-
-        const firstName = detailsData.firstName || detailsData.first_name || "";
-        const middleName = detailsData.middleName || detailsData.middle_name || "";
-        const lastName = detailsData.lastName || detailsData.last_name || "";
-        const fullName = detailsData.fullName || detailsData.name || `${firstName} ${middleName} ${lastName}`.trim();
-
-        let formattedDate = "";
-        const rawDob = detailsData.dobOrDoi || detailsData.dob || detailsData.doi;
-        if (rawDob) {
-          formattedDate = parseDobToIso(String(rawDob));
-        }
-        const calculatedAge = calculateAgeFromDob(formattedDate);
-
-        let genderVal = (detailsData.gender || "MALE").toUpperCase();
-        if (genderVal.startsWith("M")) genderVal = "MALE";
-        else if (genderVal.startsWith("F")) genderVal = "FEMALE";
-        else if (genderVal.startsWith("T")) genderVal = "TRANSGENDER";
-
-        const addrParts = [
-          detailsData.buildingName,
-          detailsData.streetName,
-          detailsData.locality,
-          detailsData.city,
-          detailsData.state,
-          detailsData.pinCode,
-        ].filter(Boolean);
-        const fullAddress = addrParts.join(", ") || detailsData.address || "";
-
-        const cityName = detailsData.city || "Mumbai";
-        const stateName = detailsData.state || "Maharashtra";
-        const pinCodeVal = detailsData.pinCode || detailsData.pincode || "400001";
-
-        const panMobileRaw = String(
-          detailsData.phoneNumber ||
-          detailsData.phone_number ||
-          detailsData.mobile ||
-          detailsData.mobileNumber ||
-          detailsData.phone ||
-          detailsData.contactNo ||
-          detailsData.contact_no ||
-          ""
-        ).trim().replace(/\D/g, "");
-        const panMobile = panMobileRaw.length >= 10 ? panMobileRaw.slice(-10) : "";
-
-        setIsMobileFromPan(Boolean(panMobile));
-
-        // Record which fields PAN actually populated so we lock only those.
-        const filled = new Set<string>();
-        if (firstName) filled.add("first_name");
-        if (middleName) filled.add("middle_name");
-        if (lastName) filled.add("last_name");
-        if (fullName) filled.add("entity_name");
-        if (formattedDate) { filled.add("dob"); filled.add("doi"); }
-        setPanFilledFields(filled);
-
-        setCreateForm((prev) => ({
-          ...prev,
-          pan_no: pan,
-          first_name: firstName || prev.first_name,
-          middle_name: middleName || prev.middle_name,
-          last_name: lastName || prev.last_name,
-          entity_name: fullName || prev.entity_name,
-          dob: formattedDate || prev.dob,
-          doi: formattedDate || prev.doi,
-          age: calculatedAge ?? calculateAgeFromDob(prev.dob),
-          gender: genderVal || prev.gender,
-          address: fullAddress || prev.address,
-          business_address: fullAddress || prev.business_address,
-          city: cityName,
-          state: stateName,
-          pincode: pinCodeVal,
-          mobile: panMobile || prev.mobile,
-        }));
+        setPanMessage("✓ PAN verified via iSolve-NSDL (Status: E — Existing and Valid).");
       } else {
         setPanVerified(false);
-        setIsMobileFromPan(false);
-        setPanFilledFields(new Set());
-        setPanMessage(res?.message || "PAN verification returned invalid status");
+        setPanMessage(
+          res?.message ||
+            (panStatus
+              ? `PAN rejected: NSDL returned status '${panStatus}'. Only status 'E' is accepted.`
+              : "PAN verification rejected.")
+        );
       }
     } catch (err: any) {
       setPanVerified(false);
-      setIsMobileFromPan(false);
-      setPanFilledFields(new Set());
+      setPanMeta(null);
       setPanMessage(err?.response?.data?.message || err?.message || "PAN verification failed");
     } finally {
       setVerifyingPan(false);
@@ -2304,144 +2279,7 @@ const setFilters = (newFilters: {
                 </div>
               </div>
 
-              {/* 2. Identity & Contact Verification */}
-              <div className="rounded-xl border border-slate-200/90 bg-white p-5 space-y-4 shadow-xs">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="p-2 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-xl flex items-center justify-center">
-                      <CreditCard className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                        Identity & Contact Verification
-                      </h4>
-                    </div>
-                  </div>
-                </div>
-
-                {/* PAN Verification Widget */}
-                <div className="rounded-xl border border-blue-100 bg-blue-50/30 p-5 space-y-4">
-                  <div className="flex items-center justify-between border-b border-blue-100/70 pb-3">
-                    <span className="text-xs font-bold text-blue-950 uppercase tracking-wider">PAN Authentication</span>
-                    {panVerified && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 border border-emerald-300">
-                        <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                        {formatStatusLabel("PAN Verified")}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
-                    <div className="flex-1 flex flex-col">
-                      <div className="h-5 flex items-center">
-                        <Label className="text-xs font-bold text-slate-700 leading-none">
-                          PAN Number <span className="text-rose-500 font-bold">*</span>
-                        </Label>
-                      </div>
-                      <div className="relative mt-1.5">
-                        <Input
-                          type="text"
-                          required
-                          maxLength={10}
-                          placeholder="ABCDE1234F"
-                          value={createForm.pan_no || ""}
-                          onChange={(e) => {
-                            setCreateForm({ ...createForm, pan_no: e.target.value.toUpperCase() });
-                            setPanVerified(false);
-                            setPanMessage(null);
-                          }}
-                          className="font-mono uppercase tracking-wider text-xs sm:text-sm h-9 bg-white pr-8"
-                        />
-                        {panVerified && (
-                          <CheckCircle2 className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-600" />
-                        )}
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      disabled={verifyingPan || (createForm.pan_no || "").length !== 10}
-                      onClick={handleVerifyPan}
-                      className={cn(
-                        "h-9 px-4 text-xs font-semibold shrink-0 gap-1.5 shadow-xs transition-all",
-                        panVerified
-                          ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                          : "bg-blue-600 hover:bg-blue-700 text-white"
-                      )}
-                    >
-                      {verifyingPan ? (
-                        <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Verifying...
-                        </>
-                      ) : (
-                        <>
-                          <FileCheck className="h-3.5 w-3.5" /> {panVerified ? "Re-verify PAN" : "Verify & Auto-fill"}
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                  {panMessage && (
-                    <div className={cn(
-                      "text-xs p-2.5 rounded-lg border flex items-center gap-2",
-                      panVerified ? "text-emerald-800 bg-emerald-50 border-emerald-200" : "text-amber-800 bg-amber-50 border-amber-200"
-                    )}>
-                      {panVerified ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />}
-                      <span>{panMessage}</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Mobile & Contact Widget */}
-                <div className="rounded-xl border border-blue-100 bg-blue-50/30 p-5 space-y-5">
-                  <div className="flex items-center justify-between border-b border-blue-100/70 pb-3">
-                    <span className="text-xs font-bold text-blue-950 uppercase tracking-wider">Contact Details</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6 items-start">
-                    <div className="flex flex-col">
-                      <div className="h-5 flex items-center justify-between">
-                        <Label className="text-xs font-bold text-slate-700 leading-none">
-                          Mobile Number <span className="text-rose-500 font-bold">*</span>
-                        </Label>
-                        {isMobileFromPan && (
-                          <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded font-medium inline-flex items-center gap-1">
-                            <CheckCircle2 className="h-3 w-3 text-emerald-600" /> From PAN API
-                          </span>
-                        )}
-                      </div>
-                      <Input
-                        type="text"
-                        required
-                        maxLength={10}
-                        placeholder="10-digit mobile"
-                        value={createForm.mobile || ""}
-                        onChange={(e) => {
-                          setCreateForm({ ...createForm, mobile: e.target.value.replace(/\D/g, "") });
-                        }}
-                        className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
-                      />
-                      {panVerified && !isMobileFromPan && (
-                        <p className="text-[11px] text-slate-500 mt-1">
-                          Mobile not received in PAN response. Enter/edit manually.
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex flex-col">
-                      <div className="h-5 flex items-center">
-                        <Label className="text-xs font-bold text-slate-700 leading-none">
-                          Email Address
-                        </Label>
-                      </div>
-                      <Input
-                        type="email"
-                        placeholder="applicant@domain.com"
-                        value={createForm.email || ""}
-                        onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
-                        className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3. Applicant Profile Details */}
+              {/* 2. Applicant Profile Details (required before NSDL PAN verification) */}
               <div className="rounded-xl border border-slate-200/90 bg-white p-5 space-y-4 shadow-xs">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <div className="flex items-center gap-2.5">
@@ -2491,10 +2329,14 @@ const setFilters = (newFilters: {
                             type="text"
                             required
                             placeholder="First Name"
-                            readOnly={panVerified && panFilledFields.has("first_name")}
                             value={createForm.first_name || ""}
-                            onChange={(e) => setCreateForm({ ...createForm, first_name: e.target.value })}
-                            className={cn("mt-1.5 text-xs sm:text-sm h-9 bg-white", panVerified && panFilledFields.has("first_name") && "bg-slate-50 text-slate-600 cursor-not-allowed")}
+                            onChange={(e) => {
+                              setCreateForm({ ...createForm, first_name: e.target.value });
+                              setPanVerified(false);
+                              setPanMeta(null);
+                              setPanMessage(null);
+                            }}
+                            className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
                         <div className="flex flex-col">
@@ -2506,10 +2348,14 @@ const setFilters = (newFilters: {
                           <Input
                             type="text"
                             placeholder="Middle Name"
-                            readOnly={panVerified && panFilledFields.has("middle_name")}
                             value={createForm.middle_name || ""}
-                            onChange={(e) => setCreateForm({ ...createForm, middle_name: e.target.value })}
-                            className={cn("mt-1.5 text-xs sm:text-sm h-9 bg-white", panVerified && panFilledFields.has("middle_name") && "bg-slate-50 text-slate-600 cursor-not-allowed")}
+                            onChange={(e) => {
+                              setCreateForm({ ...createForm, middle_name: e.target.value });
+                              setPanVerified(false);
+                              setPanMeta(null);
+                              setPanMessage(null);
+                            }}
+                            className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
                         <div className="flex flex-col">
@@ -2522,10 +2368,14 @@ const setFilters = (newFilters: {
                             type="text"
                             required
                             placeholder="Last Name"
-                            readOnly={panVerified && panFilledFields.has("last_name")}
                             value={createForm.last_name || ""}
-                            onChange={(e) => setCreateForm({ ...createForm, last_name: e.target.value })}
-                            className={cn("mt-1.5 text-xs sm:text-sm h-9 bg-white", panVerified && panFilledFields.has("last_name") && "bg-slate-50 text-slate-600 cursor-not-allowed")}
+                            onChange={(e) => {
+                              setCreateForm({ ...createForm, last_name: e.target.value });
+                              setPanVerified(false);
+                              setPanMeta(null);
+                              setPanMessage(null);
+                            }}
+                            className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
                       </div>
@@ -2557,14 +2407,16 @@ const setFilters = (newFilters: {
                           <Input
                             type="date"
                             required
-                            readOnly={panVerified && panFilledFields.has("dob")}
                             value={createForm.dob || ""}
                             onChange={(e) => {
                               const dobVal = e.target.value;
                               const ageVal = calculateAgeFromDob(dobVal);
                               setCreateForm((prev) => ({ ...prev, dob: dobVal, age: ageVal }));
+                              setPanVerified(false);
+                              setPanMeta(null);
+                              setPanMessage(null);
                             }}
-                            className={cn("mt-1.5 text-xs sm:text-sm h-9 bg-white", panVerified && panFilledFields.has("dob") && "bg-slate-50 text-slate-600 cursor-not-allowed")}
+                            className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
                         <div className="flex flex-col">
@@ -2741,8 +2593,11 @@ const setFilters = (newFilters: {
                             required
                             min={0}
                             placeholder="0"
-                            value={createForm.existing_monthly_repayment_obligation || ""}
-                            onChange={(e) => setCreateForm({ ...createForm, existing_monthly_repayment_obligation: Number(e.target.value) })}
+                            value={createForm.existing_monthly_repayment_obligation ?? ""}
+                            onChange={(e) => setCreateForm({
+                              ...createForm,
+                              existing_monthly_repayment_obligation: e.target.value === "" ? undefined : Number(e.target.value),
+                            })}
                             className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
@@ -2754,6 +2609,163 @@ const setFilters = (newFilters: {
                       )}
                     </div>
                   </div>
+              </div>
+
+              {/* 3. Identity & Contact Verification */}
+              <div className="rounded-xl border border-slate-200/90 bg-white p-5 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-xl flex items-center justify-center">
+                      <CreditCard className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                        Identity & Contact Verification
+                      </h4>
+                    </div>
+                  </div>
+                </div>
+
+                {/* PAN Verification Widget */}
+                <div className="rounded-xl border border-blue-100 bg-blue-50/30 p-5 space-y-4">
+                  <div className="flex items-center justify-between border-b border-blue-100/70 pb-3">
+                    <span className="text-xs font-bold text-blue-950 uppercase tracking-wider">PAN Authentication (iSolve-NSDL)</span>
+                    {panVerified && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 border border-emerald-300">
+                        <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                        {formatStatusLabel("PAN Verified (E)")}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    Uses Applicant Name and Date of Birth entered above. Only NSDL PAN status <span className="font-bold">E</span> is accepted.
+                  </p>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
+                    <div className="flex-1 flex flex-col">
+                      <div className="h-5 flex items-center">
+                        <Label className="text-xs font-bold text-slate-700 leading-none">
+                          PAN Number <span className="text-rose-500 font-bold">*</span>
+                        </Label>
+                      </div>
+                      <div className="relative mt-1.5">
+                        <Input
+                          type="text"
+                          required
+                          maxLength={10}
+                          placeholder="ABCDE1234F"
+                          value={createForm.pan_no || ""}
+                          onChange={(e) => {
+                            setCreateForm({ ...createForm, pan_no: e.target.value.toUpperCase() });
+                            setPanVerified(false);
+                            setPanMeta(null);
+                            setPanMessage(null);
+                          }}
+                          className="font-mono uppercase tracking-wider text-xs sm:text-sm h-9 bg-white pr-8"
+                        />
+                        {panVerified && (
+                          <CheckCircle2 className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-600" />
+                        )}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      disabled={verifyingPan || (createForm.pan_no || "").length !== 10}
+                      onClick={handleVerifyPan}
+                      className={cn(
+                        "h-9 px-4 text-xs font-semibold shrink-0 gap-1.5 shadow-xs transition-all",
+                        panVerified
+                          ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                          : "bg-blue-600 hover:bg-blue-700 text-white"
+                      )}
+                    >
+                      {verifyingPan ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Verifying...
+                        </>
+                      ) : (
+                        <>
+                          <FileCheck className="h-3.5 w-3.5" /> {panVerified ? "Re-verify PAN" : "Verify PAN"}
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                  {panMessage && (
+                    <div className={cn(
+                      "text-xs p-2.5 rounded-lg border space-y-1.5",
+                      panVerified ? "text-emerald-800 bg-emerald-50 border-emerald-200" : "text-rose-800 bg-rose-50 border-rose-200"
+                    )}>
+                      <div className="flex items-center gap-2">
+                        {panVerified ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />}
+                        <span>{panMessage}</span>
+                      </div>
+                      {panMeta && (
+                        <div className="flex flex-wrap gap-2 pl-6 text-[11px]">
+                          {panMeta.panStatus && (
+                            <span className="px-2 py-0.5 rounded bg-white/80 border border-current/20 font-mono">
+                              PAN Status: {panMeta.panStatus}
+                            </span>
+                          )}
+                          {panMeta.nameMatch && (
+                            <span className="px-2 py-0.5 rounded bg-white/80 border border-current/20 font-mono">
+                              Name Match: {panMeta.nameMatch}
+                            </span>
+                          )}
+                          {panMeta.dobMatch && (
+                            <span className="px-2 py-0.5 rounded bg-white/80 border border-current/20 font-mono">
+                              DOB Match: {panMeta.dobMatch}
+                            </span>
+                          )}
+                          {panMeta.seedingStatus && (
+                            <span className="px-2 py-0.5 rounded bg-white/80 border border-current/20 font-mono">
+                              Aadhaar Seeded: {panMeta.seedingStatus}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Mobile & Contact Widget */}
+                <div className="rounded-xl border border-blue-100 bg-blue-50/30 p-5 space-y-5">
+                  <div className="flex items-center justify-between border-b border-blue-100/70 pb-3">
+                    <span className="text-xs font-bold text-blue-950 uppercase tracking-wider">Contact Details</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6 items-start">
+                    <div className="flex flex-col">
+                      <div className="h-5 flex items-center justify-between">
+                        <Label className="text-xs font-bold text-slate-700 leading-none">
+                          Mobile Number <span className="text-rose-500 font-bold">*</span>
+                        </Label>
+                      </div>
+                      <Input
+                        type="text"
+                        required
+                        maxLength={10}
+                        placeholder="10-digit mobile"
+                        value={createForm.mobile || ""}
+                        onChange={(e) => {
+                          setCreateForm({ ...createForm, mobile: e.target.value.replace(/\D/g, "") });
+                        }}
+                        className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
+                      />
+                    </div>
+                    <div className="flex flex-col">
+                      <div className="h-5 flex items-center">
+                        <Label className="text-xs font-bold text-slate-700 leading-none">
+                          Email Address
+                        </Label>
+                      </div>
+                      <Input
+                        type="email"
+                        placeholder="applicant@domain.com"
+                        value={createForm.email || ""}
+                        onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
+                        className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* 4. Loan Facility Requirements */}
@@ -3068,11 +3080,6 @@ const setFilters = (newFilters: {
                 <LeadDetailItem
                   label="Mobile Number"
                   value={<span className="font-mono">{selectedLead.mobile || "N/A"}</span>}
-                  subvalue={
-                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
-                      <Check className="h-2.5 w-2.5" /> {formatStatusLabel("OTP Verified")}
-                    </span>
-                  }
                 />
                 <LeadDetailItem
                   label="Email Address"

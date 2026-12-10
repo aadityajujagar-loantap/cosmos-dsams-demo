@@ -1029,7 +1029,7 @@ export default function CustomerSelfFillPage() {
                         type="number"
                         required
                         min={0}
-                        value={formData.existing_monthly_repayment_obligation || ''}
+                        value={formData.existing_monthly_repayment_obligation ?? ''}
                         onChange={(e) => handleChange('existing_monthly_repayment_obligation', e.target.value)}
                         className="h-10 text-sm font-mono font-bold"
                       />
@@ -1165,7 +1165,7 @@ export default function CustomerSelfFillPage() {
                         type="number"
                         required
                         min={0}
-                        value={formData.existing_monthly_repayment_obligation || ''}
+                        value={formData.existing_monthly_repayment_obligation ?? ''}
                         onChange={(e) => handleChange('existing_monthly_repayment_obligation', e.target.value)}
                         className="h-10 text-sm font-mono font-bold"
                       />
