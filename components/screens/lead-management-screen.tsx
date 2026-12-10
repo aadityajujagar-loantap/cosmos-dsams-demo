@@ -54,16 +54,16 @@ import {
   forwardToChecker,
   raiseLeadQuery,
   respondLeadQuery,
-  sanctionLead,
+  checkLeadCbsStatus,
+  confirmLeadCbsStatus,
   rejectLead,
-  disburseLead,
   cancelLead,
-  updateLeadStatus,
   fetchLeadReports,
   sendLeadOtp,
   verifyLeadOtp,
   LeadData,
   LeadFacility,
+  LeadCbsStatusCheck,
 } from "@/apis/lead";
 import { fetchLoanProducts, fetchLoanTypesByProduct, getMasterValues, verifyPanAdvance, fetchBranchesDropdown, fetchDsasDropdown } from "@/apis/admin";
 import { PageHeader } from "@/components/module";
@@ -593,6 +593,7 @@ export function LeadManagementScreen() {
     if (s.includes("QUERY")) return "QUERY";
     if (s.includes("SANCTION")) return "SANCTIONED";
     if (s.includes("DISBURSE")) return "DISBURSED";
+    if (s.includes("MANUAL")) return "MANUAL_REVIEW";
     if (s.includes("REJECT")) return "REJECTED";
     if (s.includes("CANCEL")) return "CANCELLED";
     return s;
@@ -606,18 +607,14 @@ export function LeadManagementScreen() {
   const [isShareDropdownOpen, setIsShareDropdownOpen] = useState(false);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isQueryModalOpen, setIsQueryModalOpen] = useState(false);
-  const [isSanctionModalOpen, setIsSanctionModalOpen] = useState(false);
+  const [isCbsCheckModalOpen, setIsCbsCheckModalOpen] = useState(false);
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
-  const [isDisburseModalOpen, setIsDisburseModalOpen] = useState(false);
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
-  const [isUpdateStatusModalOpen, setIsUpdateStatusModalOpen] = useState(false);
 
   // Selected lead for detail/action
   const [selectedLead, setSelectedLead] = useState<LeadData | null>(null);
   const [editForm, setEditForm] = useState<Partial<LeadData>>({});
   const [cancellationReason, setCancellationReason] = useState("");
-  const [targetStatus, setTargetStatus] = useState("IN_PROCESS");
-  const [updateRemarks, setUpdateRemarks] = useState("");
 
   // Confirmation Modal state for branch user status actions
   const [confirmActionModal, setConfirmActionModal] = useState<{
@@ -673,8 +670,12 @@ export function LeadManagementScreen() {
   const [verifyingPan, setVerifyingPan] = useState(false);
   const [panVerified, setPanVerified] = useState(false);
   const [panMessage, setPanMessage] = useState<string | null>(null);
-  const [isMobileFromPan, setIsMobileFromPan] = useState(false);
-  const [panFilledFields, setPanFilledFields] = useState<Set<string>>(new Set());
+  const [panMeta, setPanMeta] = useState<{
+    panStatus?: string;
+    nameMatch?: string;
+    dobMatch?: string;
+    seedingStatus?: string;
+  } | null>(null);
 
   // Mobile OTP State
   const [sendingOtp, setSendingOtp] = useState(false);
@@ -727,18 +728,17 @@ export function LeadManagementScreen() {
   const [responseText, setResponseText] = useState("");
   const [activeQueryId, setActiveQueryId] = useState<number | null>(null);
 
-  const [sanctionAmount, setSanctionAmount] = useState<number>(0);
-  const [sanctionLetterNo, setSanctionLetterNo] = useState("");
-  const [sanctionDate, setSanctionDate] = useState(new Date().toISOString().split("T")[0]);
-  const [sanctionRemarks, setSanctionRemarks] = useState("");
-
   const [rejectionReason, setRejectionReason] = useState("");
 
-  // Disbursement state
-  const [disbursementDate, setDisbursementDate] = useState(new Date().toISOString().split("T")[0]);
-  const [disbursedAmount, setDisbursedAmount] = useState<number | string>(0);
-  const [loanAccountNo, setLoanAccountNo] = useState("");
-  const [loanAccountError, setLoanAccountError] = useState<string | null>(null);
+  // CBS Status Check + Deviation confirmation state (Checker only)
+  const [cbsLoanAccountNo, setCbsLoanAccountNo] = useState("");
+  const [cbsLoanAccountError, setCbsLoanAccountError] = useState<string | null>(null);
+  const [cbsExecutionDate, setCbsExecutionDate] = useState(new Date().toISOString().split("T")[0]);
+  const [checkingCbs, setCheckingCbs] = useState(false);
+  const [confirmingCbs, setConfirmingCbs] = useState(false);
+  const [activeCbsCheck, setActiveCbsCheck] = useState<LeadCbsStatusCheck | null>(null);
+  const [cbsConfirmRemarks, setCbsConfirmRemarks] = useState("");
+  const [showAllCbsHistory, setShowAllCbsHistory] = useState(false);
   const [hasDeviation, setHasDeviation] = useState<string>("No");
   const [deviationType, setDeviationType] = useState<string>("");
   const [deviationOptions, setDeviationOptions] = useState<any[]>([]);
@@ -920,116 +920,90 @@ const setFilters = (newFilters: {
 
   const handleVerifyPan = async () => {
     const pan = (createForm.pan_no || "").trim().toUpperCase();
-    if (!pan || pan.length !== 10) {
-      setPanMessage("Enter a valid 10-character PAN number");
+    if (!pan || !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(pan)) {
+      setPanMessage("Enter a valid 10-character PAN number (e.g., ABCDE1234F)");
       setPanVerified(false);
+      setPanMeta(null);
+      return;
+    }
+
+    const fullName =
+      [createForm.first_name, createForm.middle_name, createForm.last_name]
+        .map((s) => (s || "").trim())
+        .filter(Boolean)
+        .join(" ") || (createForm.entity_name || "").trim();
+
+    if (!fullName) {
+      setPanMessage("Please enter Applicant Name (First & Last Name) before verifying PAN.");
+      setPanVerified(false);
+      setPanMeta(null);
+      return;
+    }
+
+    const dob = (createForm.dob || createForm.doi || "").trim();
+    if (!dob) {
+      setPanMessage("Please enter Date of Birth before verifying PAN.");
+      setPanVerified(false);
+      setPanMeta(null);
       return;
     }
 
     try {
       setVerifyingPan(true);
       setPanMessage(null);
-      const res = await verifyPanAdvance(pan);
+      setPanMeta(null);
+
+      const res = await verifyPanAdvance(pan, {
+        name: fullName,
+        dob,
+        provider: "isolve_nsdl",
+      });
       const detailsData = res?.data?.details?.data || res?.data?.details || res?.data || {};
-      const statusSuccess = res?.success || res?.data?.status === "SUCCESS";
+      const panStatus = String(detailsData?.pan_status || "").toUpperCase().trim();
+      const statusSuccess = Boolean(
+        res?.success &&
+        res?.data?.status === "SUCCESS" &&
+        panStatus === "E"
+      );
+
+      setPanMeta(
+        panStatus || detailsData?.name_match || detailsData?.dob_match
+          ? {
+              panStatus: panStatus || undefined,
+              nameMatch: detailsData?.name_match || undefined,
+              dobMatch: detailsData?.dob_match || undefined,
+              seedingStatus: detailsData?.seeding_status || undefined,
+            }
+          : null
+      );
 
       if (statusSuccess) {
         setPanVerified(true);
-        setPanMessage("✓ PAN verified successfully. Details pre-filled below.");
-
-        const firstName = detailsData.firstName || detailsData.first_name || "";
-        const middleName = detailsData.middleName || detailsData.middle_name || "";
-        const lastName = detailsData.lastName || detailsData.last_name || "";
-        const fullName = detailsData.fullName || detailsData.name || `${firstName} ${middleName} ${lastName}`.trim();
-
-        let formattedDate = "";
-        const rawDob = detailsData.dobOrDoi || detailsData.dob || detailsData.doi;
-        if (rawDob) {
-          formattedDate = parseDobToIso(String(rawDob));
-        }
-        const calculatedAge = calculateAgeFromDob(formattedDate);
-
-        let genderVal = (detailsData.gender || "MALE").toUpperCase();
-        if (genderVal.startsWith("M")) genderVal = "MALE";
-        else if (genderVal.startsWith("F")) genderVal = "FEMALE";
-        else if (genderVal.startsWith("T")) genderVal = "TRANSGENDER";
-
-        const addrParts = [
-          detailsData.buildingName,
-          detailsData.streetName,
-          detailsData.locality,
-          detailsData.city,
-          detailsData.state,
-          detailsData.pinCode,
-        ].filter(Boolean);
-        const fullAddress = addrParts.join(", ") || detailsData.address || "";
-
-        const cityName = detailsData.city || "Mumbai";
-        const stateName = detailsData.state || "Maharashtra";
-        const pinCodeVal = detailsData.pinCode || detailsData.pincode || "400001";
-
-        const panMobileRaw = String(
-          detailsData.phoneNumber ||
-          detailsData.phone_number ||
-          detailsData.mobile ||
-          detailsData.mobileNumber ||
-          detailsData.phone ||
-          detailsData.contactNo ||
-          detailsData.contact_no ||
-          ""
-        ).trim().replace(/\D/g, "");
-        const panMobile = panMobileRaw.length >= 10 ? panMobileRaw.slice(-10) : "";
-
-        setIsMobileFromPan(Boolean(panMobile));
-
-        const filled = new Set<string>();
-        if (firstName) filled.add("first_name");
-        if (middleName) filled.add("middle_name");
-        if (lastName) filled.add("last_name");
-        if (fullName) filled.add("entity_name");
-        if (formattedDate) { filled.add("dob"); filled.add("doi"); }
-        setPanFilledFields(filled);
-
-        setCreateForm((prev) => ({
-          ...prev,
-          pan_no: pan,
-          first_name: firstName || prev.first_name,
-          middle_name: middleName || prev.middle_name,
-          last_name: lastName || prev.last_name,
-          entity_name: fullName || prev.entity_name,
-          dob: formattedDate || prev.dob,
-          doi: formattedDate || prev.doi,
-          age: calculatedAge ?? calculateAgeFromDob(prev.dob),
-          gender: genderVal || prev.gender,
-          address: fullAddress || prev.address,
-          business_address: fullAddress || prev.business_address,
-          city: cityName,
-          state: stateName,
-          pincode: pinCodeVal,
-          mobile: panMobile || prev.mobile,
-        }));
+        setPanMessage("✓ PAN verified via iSolve-NSDL (Status: E — Existing and Valid).");
       } else {
         setPanVerified(false);
-        setIsMobileFromPan(false);
-        setPanFilledFields(new Set());
-        setPanMessage(res?.message || "PAN verification returned invalid status");
+        setPanMessage(
+          res?.message ||
+            (panStatus
+              ? `PAN rejected: NSDL returned status '${panStatus}'. Only status 'E' is accepted.`
+              : "PAN verification rejected.")
+        );
       }
     } catch (err: any) {
       setPanVerified(false);
-      setIsMobileFromPan(false);
-      setPanFilledFields(new Set());
+      setPanMeta(null);
       setPanMessage(err?.response?.data?.message || err?.message || "PAN verification failed");
     } finally {
       setVerifyingPan(false);
     }
   };
 
-  // Lazy load master dropdown data ONCE when Create, Edit, Disburse, or Share modal opens
+  // Lazy load master dropdown data ONCE when Create, Edit, CBS Check, or Share modal opens
   useEffect(() => {
-    if (isCreateModalOpen || isEditModalOpen || isDisburseModalOpen || isShareModalOpen) {
+    if (isCreateModalOpen || isEditModalOpen || isCbsCheckModalOpen || isShareModalOpen) {
       loadStaticMasterData();
     }
-  }, [isCreateModalOpen, isEditModalOpen, isDisburseModalOpen, isShareModalOpen]);
+  }, [isCreateModalOpen, isEditModalOpen, isCbsCheckModalOpen, isShareModalOpen]);
 
   // Ensure loan_purpose is loaded if empty when Create or Edit modal is opened
   useEffect(() => {
@@ -1323,6 +1297,7 @@ const setFilters = (newFilters: {
       const res = await fetchLeadById(id);
       if (res?.status === "success") {
         setSelectedLead(res.data);
+        setShowAllCbsHistory(false);
         setIsDetailModalOpen(true);
       }
     } catch (err: any) {
@@ -1396,38 +1371,6 @@ const setFilters = (newFilters: {
     }
   };
 
-  const executeSanctionSubmit = async () => {
-    if (!selectedLead) return;
-    try {
-      const res = await sanctionLead(selectedLead.id!, {
-        sanction_amount: sanctionAmount,
-        sanction_letter_no: sanctionLetterNo,
-        sanction_date: sanctionDate,
-        remarks: sanctionRemarks,
-      });
-      if (res?.status === "success") {
-        toast({ title: "Success", description: "Lead sanctioned successfully", variant: "success" });
-        setIsSanctionModalOpen(false);
-        handleViewDetail(selectedLead.id!);
-        loadLeadDataOnly();
-      }
-    } catch (err: any) {
-      toast({ title: "Error", description: err?.message, variant: "error" });
-    }
-  };
-
-  const handleSanctionSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedLead) return;
-    confirmAction(
-      "Sanction Lead Application",
-      `Do you want to perform this action? Sanction loan amount of ₹${sanctionAmount.toLocaleString("en-IN")} for lead ${selectedLead.application_id || selectedLead.lead_uuid}?`,
-      executeSanctionSubmit,
-      "Yes, Sanction Lead",
-      "emerald"
-    );
-  };
-
   const executeRejectSubmit = async () => {
     if (!selectedLead || !rejectionReason) return;
     try {
@@ -1488,13 +1431,15 @@ const setFilters = (newFilters: {
     );
   };
 
-  const openDisbursementModal = (lead: LeadData) => {
+  const openCbsCheckModal = (lead: LeadData) => {
     setSelectedLead(lead);
-    const sancAmt = lead.sanction_amount || lead.loan_amount_required || 0;
-    setDisbursementDate(new Date().toISOString().split("T")[0]);
-    setDisbursedAmount(sancAmt);
-    setLoanAccountNo("");
-    setLoanAccountError(null);
+    const existingAcct =
+      lead.facilities?.find((f) => Boolean(f.loan_account_no))?.loan_account_no || "";
+    setCbsLoanAccountNo(existingAcct);
+    setCbsLoanAccountError(null);
+    setCbsExecutionDate(new Date().toISOString().split("T")[0]);
+    setActiveCbsCheck(null);
+    setCbsConfirmRemarks("");
     setHasDeviation("No");
     setDeviationType("");
     setDeviationOptions([]);
@@ -1503,67 +1448,130 @@ const setFilters = (newFilters: {
     if (!masterLoaded && !masterLoading) {
       loadStaticMasterData();
     }
-    setIsDisburseModalOpen(true);
+    setIsCbsCheckModalOpen(true);
   };
 
-  const executeDisburseSubmit = async () => {
-    if (!selectedLead) return;
-    const isDeviationYes = hasDeviation === "Yes";
+  const handleCbsStatusQuery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedLead?.id) return;
+
+    const acct = cbsLoanAccountNo.trim();
+    if (!acct) {
+      setCbsLoanAccountError("Loan Account No. is required.");
+      return;
+    }
+    if (!/^[A-Za-z0-9]{6,30}$/.test(acct)) {
+      setCbsLoanAccountError("Loan Account No. must be 6 to 30 alphanumeric characters.");
+      return;
+    }
+    setCbsLoanAccountError(null);
+
     try {
-      const res = await disburseLead(selectedLead.id!, {
-        disbursed_amount: Number(disbursedAmount),
-        disbursement_date: disbursementDate,
-        loan_account_no: loanAccountNo.trim(),
-        has_deviation: isDeviationYes,
-        deviation_type: isDeviationYes ? deviationType : null,
-        deviation_items: isDeviationYes ? selectedDeviations : [],
-        deviation_count: isDeviationYes ? selectedDeviations.length : null,
+      setCheckingCbs(true);
+      const res = await checkLeadCbsStatus(selectedLead.id, {
+        loan_account_no: acct,
+        last_execution_date: cbsExecutionDate,
       });
+      const check: LeadCbsStatusCheck | null = res?.data?.check || null;
+      setActiveCbsCheck(check);
+
+      if (check?.verification_status === "MATCHED_READY") {
+        toast({
+          title: "CBS Details Verified",
+          description: `PAN & DSA Code matched. Review CBS details${check.detected_outcome === "DISBURSED" ? " and select deviation" : ""} to confirm.`,
+          variant: "success",
+        });
+      } else if (check?.verification_status === "MISMATCH") {
+        toast({
+          title: "PAN / DSA Code Mismatch",
+          description: check.mismatch_reason || "CBS details do not match this lead.",
+          variant: "warning",
+        });
+      } else {
+        toast({
+          title: check?.verification_status === "NO_RECORDS" ? "No Records Found in CBS" : "CBS Check Alert",
+          description: check?.mismatch_reason || check?.cbs_message || "Unable to fetch matching CBS status.",
+          variant: check?.verification_status === "NO_RECORDS" ? "warning" : "error",
+        });
+      }
+
+      if (isDetailModalOpen) {
+        handleViewDetail(selectedLead.id);
+      }
+    } catch (err: any) {
+      toast({
+        title: "CBS Check Failed",
+        description: err?.data?.message || err?.message || "Failed to query CBS status.",
+        variant: "error",
+      });
+    } finally {
+      setCheckingCbs(false);
+    }
+  };
+
+  const executeCbsConfirmSubmit = async () => {
+    if (!selectedLead?.id || !activeCbsCheck?.id) return;
+    const isDisbursedOutcome = activeCbsCheck.detected_outcome === "DISBURSED";
+    const isDeviationYes = isDisbursedOutcome && hasDeviation === "Yes";
+
+    try {
+      setConfirmingCbs(true);
+      const res = await confirmLeadCbsStatus(selectedLead.id, {
+        cbs_check_id: activeCbsCheck.id,
+        ...(isDisbursedOutcome
+          ? {
+              has_deviation: isDeviationYes,
+              deviation_type: isDeviationYes ? deviationType : null,
+              deviation_items: isDeviationYes ? selectedDeviations : [],
+              deviation_count: isDeviationYes ? selectedDeviations.length : null,
+            }
+          : {}),
+        remarks: cbsConfirmRemarks.trim() || undefined,
+      });
+
       if (res?.status === "success") {
-        toast({ title: "Success", description: "Loan disbursed successfully", variant: "success" });
-        setIsDisburseModalOpen(false);
-        handleViewDetail(selectedLead.id!);
+        const appliedStatus = res?.data?.check?.applied_status || activeCbsCheck.detected_outcome || "UPDATED";
+        toast({
+          title: "Lead Status Updated",
+          description: `Lead marked as ${appliedStatus} from verified CBS details.`,
+          variant: "success",
+        });
+        setIsCbsCheckModalOpen(false);
+        setActiveCbsCheck(null);
+        handleViewDetail(selectedLead.id);
         loadLeadDataOnly();
       }
     } catch (err: any) {
-      toast({ title: "Error", description: err?.message, variant: "error" });
+      toast({
+        title: "Update Failed",
+        description: err?.data?.message || err?.message || "Failed to update lead from CBS response.",
+        variant: "error",
+      });
+    } finally {
+      setConfirmingCbs(false);
     }
   };
 
-  const handleDisburseSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedLead) return;
+  const handleCbsConfirmSubmit = () => {
+    if (!selectedLead || !activeCbsCheck) return;
+    const isDisbursedOutcome = activeCbsCheck.detected_outcome === "DISBURSED";
 
-    const acct = loanAccountNo.trim();
-    if (!acct) {
-      setLoanAccountError("Loan Account No. is required.");
-      return;
-    }
-    if (!/^\d+$/.test(acct)) {
-      setLoanAccountError("Loan Account No. must contain digits only.");
-      return;
-    }
-    if (acct.length < 8) {
-      setLoanAccountError("Loan Account No. must be at least 8 digits.");
-      return;
-    }
-    setLoanAccountError(null);
-
-    if (hasDeviation === "Yes" && !deviationType) {
+    if (isDisbursedOutcome && hasDeviation === "Yes" && !deviationType) {
       toast({ title: "Validation Error", description: "Please select Deviation Type", variant: "error" });
       return;
     }
 
-    if (hasDeviation === "Yes" && selectedDeviations.length < 1) {
+    if (isDisbursedOutcome && hasDeviation === "Yes" && selectedDeviations.length < 1) {
       toast({ title: "Validation Error", description: "Please select at least one deviation from Deviation List", variant: "error" });
       return;
     }
 
+    const targetLabel = isDisbursedOutcome ? "DISBURSED" : "SANCTIONED";
     confirmAction(
-      "Confirm Loan Disbursement",
-      `Do you want to perform this action? Mark lead as Disbursed with Loan Account No. ${acct}?`,
-      executeDisburseSubmit,
-      "Yes, Confirm Disbursement",
+      `Confirm Lead as ${targetLabel}`,
+      `Apply verified CBS details (Loan Account No. ${activeCbsCheck.loan_account_no}) and mark lead ${selectedLead.application_id || selectedLead.lead_uuid} as ${targetLabel}?`,
+      executeCbsConfirmSubmit,
+      `Yes, Mark ${targetLabel}`,
       "emerald"
     );
   };
@@ -1616,37 +1624,6 @@ const setFilters = (newFilters: {
       executeCancelSubmit,
       "Yes, Cancel Lead",
       "red"
-    );
-  };
-
-  const executeUpdateStatusSubmit = async () => {
-    if (!selectedLead || !targetStatus) return;
-    try {
-      const res = await updateLeadStatus(selectedLead.id!, {
-        status: targetStatus,
-        remarks: updateRemarks,
-      });
-      if (res?.status === "success") {
-        toast({ title: "Status Updated", description: `Lead status updated to ${targetStatus} successfully.`, variant: "success" });
-        setIsUpdateStatusModalOpen(false);
-        setUpdateRemarks("");
-        handleViewDetail(selectedLead.id!);
-        loadLeadDataOnly();
-      }
-    } catch (err: any) {
-      toast({ title: "Error", description: err?.message, variant: "error" });
-    }
-  };
-
-  const handleUpdateStatusSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedLead || !targetStatus) return;
-    confirmAction(
-      "Update Lead Status",
-      `Do you want to perform this action? Update status of lead ${selectedLead.application_id || selectedLead.lead_uuid} to ${targetStatus}?`,
-      executeUpdateStatusSubmit,
-      "Yes, Update Status",
-      "blue"
     );
   };
 
@@ -1875,6 +1852,7 @@ const setFilters = (newFilters: {
                     QUERY: { label: lead.status || "QUERY", bg: "bg-purple-50/80", text: "text-purple-700", border: "border-purple-200/80", dot: "bg-purple-500" },
                     SANCTIONED: { label: lead.status || "SANCTIONED", bg: "bg-emerald-50/80", text: "text-emerald-700", border: "border-emerald-200/80", dot: "bg-emerald-500" },
                     DISBURSED: { label: lead.status || "DISBURSED", bg: "bg-teal-50/80", text: "text-teal-700", border: "border-teal-200/80", dot: "bg-teal-500" },
+                    MANUAL_REVIEW: { label: "MANUAL REVIEW", bg: "bg-orange-50/80", text: "text-orange-700", border: "border-orange-200/80", dot: "bg-orange-500" },
                     REJECTED: { label: lead.status || "REJECTED", bg: "bg-rose-50/80", text: "text-rose-700", border: "border-rose-200/80", dot: "bg-rose-500" },
                     CANCELLED: { label: lead.status || "CANCELLED", bg: "bg-slate-100/80", text: "text-slate-600", border: "border-slate-200/80", dot: "bg-slate-400" },
                   };
@@ -1970,22 +1948,14 @@ const setFilters = (newFilters: {
                             <Eye className="h-3.5 w-3.5 text-slate-500" />
                             <span>View</span>
                           </Button>
-                          {isBankChecker && normStatus === "IN_PROCESS" && (
+                          {isBankChecker && ["IN_PROCESS", "SANCTIONED", "MANUAL_REVIEW"].includes(normStatus) && (
                             <Button
                               size="sm"
-                              className="h-8 px-3 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs gap-1.5 transition-all"
-                              onClick={() => {
-                                setSelectedLead(lead);
-                                const prefilledAmt = Number(lead.sanction_amount || lead.loan_amount_required || (lead as any).loan_amount || 0);
-                                setSanctionAmount(prefilledAmt);
-                                setSanctionLetterNo(lead.sanction_letter_no || "");
-                                setSanctionDate(lead.sanction_date ? String(lead.sanction_date).split("T")[0] : new Date().toISOString().split("T")[0]);
-                                setSanctionRemarks("");
-                                setIsSanctionModalOpen(true);
-                              }}
+                              className="h-8 px-3 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs gap-1.5 transition-all"
+                              onClick={() => openCbsCheckModal(lead)}
                             >
-                              <FileCheck className="h-3.5 w-3.5" />
-                              <span>Sanction</span>
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              <span>Check CBS Status</span>
                             </Button>
                           )}
                           {isBankUser && lead.status === "NEW" && (
@@ -1996,16 +1966,6 @@ const setFilters = (newFilters: {
                             >
                               <span>Forward</span>
                               <ChevronRight className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                          {isBankChecker && normStatus === "SANCTIONED" && (
-                            <Button
-                              size="sm"
-                              className="h-8 px-3 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs gap-1.5 transition-all"
-                              onClick={() => openDisbursementModal(lead)}
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>Disburse</span>
                             </Button>
                           )}
                         </div>
@@ -2315,143 +2275,7 @@ const setFilters = (newFilters: {
                 </div>
               </div>
 
-              {/* 2. Identity & Contact Verification */}
-              <div className="rounded-xl border border-slate-200/90 bg-white p-5 space-y-4 shadow-xs">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="p-2 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-xl flex items-center justify-center">
-                      <CreditCard className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                        Identity & Contact Verification
-                      </h4>
-                    </div>
-                  </div>
-                </div>
-
-                {/* PAN Verification Widget */}
-                <div className="rounded-xl border border-blue-100 bg-blue-50/30 p-5 space-y-4">
-                  <div className="flex items-center justify-between border-b border-blue-100/70 pb-3">
-                    <span className="text-xs font-bold text-blue-950 uppercase tracking-wider">PAN Authentication</span>
-                    {panVerified && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 border border-emerald-300">
-                        <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                        {formatStatusLabel("PAN Verified")}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
-                    <div className="flex-1 flex flex-col">
-                      <div className="h-5 flex items-center">
-                        <Label className="text-xs font-bold text-slate-700 leading-none">
-                          PAN Number <span className="text-rose-500 font-bold">*</span>
-                        </Label>
-                      </div>
-                      <div className="relative mt-1.5">
-                        <Input
-                          type="text"
-                          required
-                          maxLength={10}
-                          placeholder="ABCDE1234F"
-                          value={createForm.pan_no || ""}
-                          onChange={(e) => {
-                            setCreateForm({ ...createForm, pan_no: e.target.value.toUpperCase() });
-                            setPanVerified(false);
-                            setPanMessage(null);
-                          }}
-                          className="font-mono uppercase tracking-wider text-xs sm:text-sm h-9 bg-white pr-8"
-                        />
-                        {panVerified && (
-                          <CheckCircle2 className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-600" />
-                        )}
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      disabled={verifyingPan || (createForm.pan_no || "").length !== 10}
-                      onClick={handleVerifyPan}
-                      className={cn(
-                        "h-9 px-4 text-xs font-semibold shrink-0 gap-1.5 shadow-xs transition-all",
-                        panVerified
-                          ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                          : "bg-blue-600 hover:bg-blue-700 text-white"
-                      )}
-                    >
-                      {verifyingPan ? (
-                        <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Verifying...
-                        </>
-                      ) : (
-                        <>
-                          <FileCheck className="h-3.5 w-3.5" /> {panVerified ? "Re-verify PAN" : "Verify & Auto-fill"}
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                  {panMessage && (
-                    <div className={cn(
-                      "text-xs p-2.5 rounded-lg border flex items-center gap-2",
-                      panVerified ? "text-emerald-800 bg-emerald-50 border-emerald-200" : "text-amber-800 bg-amber-50 border-amber-200"
-                    )}>
-                      {panVerified ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />}
-                      <span>{panMessage}</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Mobile & Contact Widget */}
-                <div className="rounded-xl border border-blue-100 bg-blue-50/30 p-5 space-y-5">
-                  <div className="flex items-center justify-between border-b border-blue-100/70 pb-3">
-                    <span className="text-xs font-bold text-blue-950 uppercase tracking-wider">Contact Details</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6 items-start">
-                    <div className="flex flex-col">
-                      <div className="h-5 flex items-center justify-between">
-                        <Label className="text-xs font-bold text-slate-700 leading-none">
-                          Mobile Number <span className="text-rose-500 font-bold">*</span>
-                        </Label>
-                        {isMobileFromPan && (
-                          <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded font-medium inline-flex items-center gap-1">
-                            <CheckCircle2 className="h-3 w-3 text-emerald-600" /> From PAN API
-                          </span>
-                        )}
-                      </div>
-                      <Input
-                        type="text"
-                        required
-                        maxLength={10}
-                        placeholder="10-digit mobile"
-                        value={createForm.mobile || ""}
-                        onChange={(e) => {
-                          setCreateForm({ ...createForm, mobile: e.target.value.replace(/\D/g, "") });
-                        }}
-                        className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
-                      />
-                      {panVerified && !isMobileFromPan && (
-                        <p className="text-[11px] text-slate-500 mt-1">
-                          Mobile not received in PAN response. Enter/edit manually.
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex flex-col">
-                      <div className="h-5 flex items-center">
-                        <Label className="text-xs font-bold text-slate-700 leading-none">
-                          Email Address
-                        </Label>
-                      </div>
-                      <Input
-                        type="email"
-                        placeholder="applicant@domain.com"
-                        value={createForm.email || ""}
-                        onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
-                        className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-              {/* 3. Applicant Profile Details */}
+              {/* 2. Applicant Profile Details (required before NSDL PAN verification) */}
               <div className="rounded-xl border border-slate-200/90 bg-white p-5 space-y-4 shadow-xs">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <div className="flex items-center gap-2.5">
@@ -2501,10 +2325,14 @@ const setFilters = (newFilters: {
                             type="text"
                             required
                             placeholder="First Name"
-                            readOnly={panVerified && panFilledFields.has("first_name")}
                             value={createForm.first_name || ""}
-                            onChange={(e) => setCreateForm({ ...createForm, first_name: e.target.value })}
-                            className={cn("mt-1.5 text-xs sm:text-sm h-9 bg-white", panVerified && panFilledFields.has("first_name") && "bg-slate-50 text-slate-600 cursor-not-allowed")}
+                            onChange={(e) => {
+                              setCreateForm({ ...createForm, first_name: e.target.value });
+                              setPanVerified(false);
+                              setPanMeta(null);
+                              setPanMessage(null);
+                            }}
+                            className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
                         <div className="flex flex-col">
@@ -2516,10 +2344,14 @@ const setFilters = (newFilters: {
                           <Input
                             type="text"
                             placeholder="Middle Name"
-                            readOnly={panVerified && panFilledFields.has("middle_name")}
                             value={createForm.middle_name || ""}
-                            onChange={(e) => setCreateForm({ ...createForm, middle_name: e.target.value })}
-                            className={cn("mt-1.5 text-xs sm:text-sm h-9 bg-white", panVerified && panFilledFields.has("middle_name") && "bg-slate-50 text-slate-600 cursor-not-allowed")}
+                            onChange={(e) => {
+                              setCreateForm({ ...createForm, middle_name: e.target.value });
+                              setPanVerified(false);
+                              setPanMeta(null);
+                              setPanMessage(null);
+                            }}
+                            className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
                         <div className="flex flex-col">
@@ -2532,10 +2364,14 @@ const setFilters = (newFilters: {
                             type="text"
                             required
                             placeholder="Last Name"
-                            readOnly={panVerified && panFilledFields.has("last_name")}
                             value={createForm.last_name || ""}
-                            onChange={(e) => setCreateForm({ ...createForm, last_name: e.target.value })}
-                            className={cn("mt-1.5 text-xs sm:text-sm h-9 bg-white", panVerified && panFilledFields.has("last_name") && "bg-slate-50 text-slate-600 cursor-not-allowed")}
+                            onChange={(e) => {
+                              setCreateForm({ ...createForm, last_name: e.target.value });
+                              setPanVerified(false);
+                              setPanMeta(null);
+                              setPanMessage(null);
+                            }}
+                            className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
                       </div>
@@ -2567,14 +2403,16 @@ const setFilters = (newFilters: {
                           <Input
                             type="date"
                             required
-                            readOnly={panVerified && panFilledFields.has("dob")}
                             value={createForm.dob || ""}
                             onChange={(e) => {
                               const dobVal = e.target.value;
                               const ageVal = calculateAgeFromDob(dobVal);
                               setCreateForm((prev) => ({ ...prev, dob: dobVal, age: ageVal }));
+                              setPanVerified(false);
+                              setPanMeta(null);
+                              setPanMessage(null);
                             }}
-                            className={cn("mt-1.5 text-xs sm:text-sm h-9 bg-white", panVerified && panFilledFields.has("dob") && "bg-slate-50 text-slate-600 cursor-not-allowed")}
+                            className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
                         <div className="flex flex-col">
@@ -2751,8 +2589,11 @@ const setFilters = (newFilters: {
                             required
                             min={0}
                             placeholder="0"
-                            value={createForm.existing_monthly_repayment_obligation || ""}
-                            onChange={(e) => setCreateForm({ ...createForm, existing_monthly_repayment_obligation: Number(e.target.value) })}
+                            value={createForm.existing_monthly_repayment_obligation ?? ""}
+                            onChange={(e) => setCreateForm({
+                              ...createForm,
+                              existing_monthly_repayment_obligation: e.target.value === "" ? undefined : Number(e.target.value),
+                            })}
                             className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
@@ -2764,6 +2605,163 @@ const setFilters = (newFilters: {
                       )}
                     </div>
                   </div>
+              </div>
+
+              {/* 3. Identity & Contact Verification */}
+              <div className="rounded-xl border border-slate-200/90 bg-white p-5 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-xl flex items-center justify-center">
+                      <CreditCard className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                        Identity & Contact Verification
+                      </h4>
+                    </div>
+                  </div>
+                </div>
+
+                {/* PAN Verification Widget */}
+                <div className="rounded-xl border border-blue-100 bg-blue-50/30 p-5 space-y-4">
+                  <div className="flex items-center justify-between border-b border-blue-100/70 pb-3">
+                    <span className="text-xs font-bold text-blue-950 uppercase tracking-wider">PAN Authentication (iSolve-NSDL)</span>
+                    {panVerified && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 border border-emerald-300">
+                        <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                        {formatStatusLabel("PAN Verified (E)")}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    Uses Applicant Name and Date of Birth entered above. Only NSDL PAN status <span className="font-bold">E</span> is accepted.
+                  </p>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
+                    <div className="flex-1 flex flex-col">
+                      <div className="h-5 flex items-center">
+                        <Label className="text-xs font-bold text-slate-700 leading-none">
+                          PAN Number <span className="text-rose-500 font-bold">*</span>
+                        </Label>
+                      </div>
+                      <div className="relative mt-1.5">
+                        <Input
+                          type="text"
+                          required
+                          maxLength={10}
+                          placeholder="ABCDE1234F"
+                          value={createForm.pan_no || ""}
+                          onChange={(e) => {
+                            setCreateForm({ ...createForm, pan_no: e.target.value.toUpperCase() });
+                            setPanVerified(false);
+                            setPanMeta(null);
+                            setPanMessage(null);
+                          }}
+                          className="font-mono uppercase tracking-wider text-xs sm:text-sm h-9 bg-white pr-8"
+                        />
+                        {panVerified && (
+                          <CheckCircle2 className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-600" />
+                        )}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      disabled={verifyingPan || (createForm.pan_no || "").length !== 10}
+                      onClick={handleVerifyPan}
+                      className={cn(
+                        "h-9 px-4 text-xs font-semibold shrink-0 gap-1.5 shadow-xs transition-all",
+                        panVerified
+                          ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                          : "bg-blue-600 hover:bg-blue-700 text-white"
+                      )}
+                    >
+                      {verifyingPan ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Verifying...
+                        </>
+                      ) : (
+                        <>
+                          <FileCheck className="h-3.5 w-3.5" /> {panVerified ? "Re-verify PAN" : "Verify PAN"}
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                  {panMessage && (
+                    <div className={cn(
+                      "text-xs p-2.5 rounded-lg border space-y-1.5",
+                      panVerified ? "text-emerald-800 bg-emerald-50 border-emerald-200" : "text-rose-800 bg-rose-50 border-rose-200"
+                    )}>
+                      <div className="flex items-center gap-2">
+                        {panVerified ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />}
+                        <span>{panMessage}</span>
+                      </div>
+                      {panMeta && (
+                        <div className="flex flex-wrap gap-2 pl-6 text-[11px]">
+                          {panMeta.panStatus && (
+                            <span className="px-2 py-0.5 rounded bg-white/80 border border-current/20 font-mono">
+                              PAN Status: {panMeta.panStatus}
+                            </span>
+                          )}
+                          {panMeta.nameMatch && (
+                            <span className="px-2 py-0.5 rounded bg-white/80 border border-current/20 font-mono">
+                              Name Match: {panMeta.nameMatch}
+                            </span>
+                          )}
+                          {panMeta.dobMatch && (
+                            <span className="px-2 py-0.5 rounded bg-white/80 border border-current/20 font-mono">
+                              DOB Match: {panMeta.dobMatch}
+                            </span>
+                          )}
+                          {panMeta.seedingStatus && (
+                            <span className="px-2 py-0.5 rounded bg-white/80 border border-current/20 font-mono">
+                              Aadhaar Seeded: {panMeta.seedingStatus}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Mobile & Contact Widget */}
+                <div className="rounded-xl border border-blue-100 bg-blue-50/30 p-5 space-y-5">
+                  <div className="flex items-center justify-between border-b border-blue-100/70 pb-3">
+                    <span className="text-xs font-bold text-blue-950 uppercase tracking-wider">Contact Details</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6 items-start">
+                    <div className="flex flex-col">
+                      <div className="h-5 flex items-center justify-between">
+                        <Label className="text-xs font-bold text-slate-700 leading-none">
+                          Mobile Number <span className="text-rose-500 font-bold">*</span>
+                        </Label>
+                      </div>
+                      <Input
+                        type="text"
+                        required
+                        maxLength={10}
+                        placeholder="10-digit mobile"
+                        value={createForm.mobile || ""}
+                        onChange={(e) => {
+                          setCreateForm({ ...createForm, mobile: e.target.value.replace(/\D/g, "") });
+                        }}
+                        className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
+                      />
+                    </div>
+                    <div className="flex flex-col">
+                      <div className="h-5 flex items-center">
+                        <Label className="text-xs font-bold text-slate-700 leading-none">
+                          Email Address
+                        </Label>
+                      </div>
+                      <Input
+                        type="email"
+                        placeholder="applicant@domain.com"
+                        value={createForm.email || ""}
+                        onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
+                        className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* 4. Loan Facility Requirements */}
@@ -3076,11 +3074,6 @@ const setFilters = (newFilters: {
                 <LeadDetailItem
                   label="Mobile Number"
                   value={<span className="font-mono">{selectedLead.mobile || "N/A"}</span>}
-                  subvalue={
-                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
-                      <Check className="h-2.5 w-2.5" /> {formatStatusLabel("OTP Verified")}
-                    </span>
-                  }
                 />
                 <LeadDetailItem
                   label="Email Address"
@@ -3294,6 +3287,149 @@ const setFilters = (newFilters: {
               <CollapsibleAuditTrail histories={selectedLead.status_histories || []} />
             </LeadSectionBlock>
 
+            {/* SECTION 8 (Checker Only): CBS Status & API Response History */}
+            {isBankChecker && (
+              <LeadSectionBlock
+                icon={ShieldCheck}
+                iconColor="text-indigo-600"
+                iconBg="bg-indigo-50 border-indigo-200/80"
+                title="CBS Status & API Response"
+                collapsible={true}
+                defaultOpen={Boolean(selectedLead.cbs_status_checks && selectedLead.cbs_status_checks.length > 0)}
+              >
+                {selectedLead.cbs_status_checks && selectedLead.cbs_status_checks.length > 0 ? (
+                  <div className="space-y-3">
+                    {(showAllCbsHistory
+                      ? selectedLead.cbs_status_checks
+                      : selectedLead.cbs_status_checks.slice(0, 1)
+                    ).map((chk, idx) => {
+                      const badgeMap: Record<string, { label: string; cls: string }> = {
+                        MATCHED_READY: chk.is_applied
+                          ? { label: `Verified & Applied (${chk.applied_status || chk.detected_outcome || "UPDATED"})`, cls: "bg-emerald-50 text-emerald-700 border-emerald-200" }
+                          : { label: `Verified — Pending Confirmation (${chk.detected_outcome || "READY"})`, cls: "bg-sky-50 text-sky-700 border-sky-200" },
+                        MISMATCH: { label: "PAN / DSA Code Mismatch", cls: "bg-rose-50 text-rose-700 border-rose-200" },
+                        NO_RECORDS: { label: "No Records Found in CBS", cls: "bg-amber-50 text-amber-800 border-amber-200" },
+                        API_FAILED: { label: "CBS API Failed", cls: "bg-rose-50 text-rose-700 border-rose-200" },
+                      };
+                      const badge = badgeMap[chk.verification_status] || {
+                        label: chk.verification_status,
+                        cls: "bg-slate-100 text-slate-700 border-slate-200",
+                      };
+                      const records = Array.isArray(chk.parsed_records) ? chk.parsed_records : [];
+                      const checkerName = chk.checked_by_user?.name || chk.checkedBy?.name || "Checker";
+
+                      return (
+                        <div key={chk.id} className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className={cn("inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border", badge.cls)}>
+                                {badge.label}
+                              </span>
+                              {idx === 0 && (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                  LATEST
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-slate-500 font-medium">
+                              Checked by <strong className="text-slate-700">{checkerName}</strong> • {formatDate(chk.created_at)}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                            <LeadDetailItem label="Loan Account No. (Input)" value={<span className="font-mono font-bold">{chk.loan_account_no}</span>} />
+                            <LeadDetailItem label="Last Execution Date" value={formatDate(chk.last_execution_date)} />
+                            <LeadDetailItem label="CBS Status / Flag" value={`${chk.cbs_status || "UNKNOWN"}${chk.success_or_failure ? ` (${chk.success_or_failure})` : ""}`} />
+                            <LeadDetailItem label="Request Ref UUID" value={<span className="font-mono text-[11px]">{chk.request_uuid || "—"}</span>} />
+                          </div>
+
+                          {chk.cbs_message && (
+                            <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs text-slate-700">
+                              <span className="font-bold text-slate-800">CBS Response Message: </span>
+                              {chk.cbs_message}
+                            </div>
+                          )}
+
+                          {chk.mismatch_reason && (
+                            <div className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-800 font-medium">
+                              <span className="font-bold">Validation Reason: </span>
+                              {chk.mismatch_reason}
+                            </div>
+                          )}
+
+                          {records.length > 0 && (
+                            <div className="rounded-lg border border-slate-200 overflow-x-auto">
+                              <table className="w-full text-left text-[11px]">
+                                <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] border-b border-slate-200">
+                                  <tr>
+                                    <th className="p-2">Account No</th>
+                                    <th className="p-2">Account Name</th>
+                                    <th className="p-2">PAN</th>
+                                    <th className="p-2">DSA Code</th>
+                                    <th className="p-2">Branch / Scheme</th>
+                                    <th className="p-2">Sanction</th>
+                                    <th className="p-2">Disbursement</th>
+                                    <th className="p-2">Clear Bal.</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {records.map((rec, rIdx) => (
+                                    <tr key={rIdx} className="hover:bg-slate-50/50">
+                                      <td className="p-2 font-mono font-semibold text-slate-900">
+                                        {rec.foracid || "—"}
+                                        {rec.cif_id && <div className="text-[10px] text-slate-500">CIF: {rec.cif_id}</div>}
+                                      </td>
+                                      <td className="p-2 text-slate-800 font-medium">{rec.acct_name || "—"}</td>
+                                      <td className="p-2 font-mono font-semibold text-slate-800">{rec.pan || "—"}</td>
+                                      <td className="p-2 font-mono text-slate-700">{rec.dsa_code || "—"}</td>
+                                      <td className="p-2 text-slate-700">
+                                        <div>{rec.br_name || rec.sol_id || "—"}</div>
+                                        <div className="text-[10px] text-slate-500">{[rec.schm_type, rec.schm_code].filter(Boolean).join(" / ") || "—"}</div>
+                                      </td>
+                                      <td className="p-2 font-mono">
+                                        <div className="font-bold text-emerald-700">{formatCurrency(Number(rec.sanct_amt || 0))}</div>
+                                        <div className="text-[10px] text-slate-500">{rec.sanc_date ? formatDate(rec.sanc_date) : (rec.acct_opn_date ? formatDate(rec.acct_opn_date) : "—")}</div>
+                                      </td>
+                                      <td className="p-2 font-mono">
+                                        <div className="font-bold text-indigo-700">{formatCurrency(Number(rec.disb_amt || 0))}</div>
+                                        <div className="text-[10px] text-slate-500">{rec.disb_date ? formatDate(rec.disb_date) : "—"}</div>
+                                      </td>
+                                      <td className="p-2 font-mono text-slate-700">{formatCurrency(Number(rec.clr_bal_amt || 0))}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {selectedLead.cbs_status_checks.length > 1 && (
+                      <div className="flex justify-center pt-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setShowAllCbsHistory(!showAllCbsHistory)}
+                          className="h-7 text-[11px] text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 font-semibold gap-1.5"
+                        >
+                          <span>
+                            {showAllCbsHistory
+                              ? "Collapse older CBS checks"
+                              : `Show ${selectedLead.cbs_status_checks.length - 1} older CBS check(s)`}
+                          </span>
+                          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-200", showAllCbsHistory && "rotate-180")} />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 italic py-1">No CBS status checks performed on this lead yet.</p>
+                )}
+              </LeadSectionBlock>
+            )}
+
             {/* Action Toolbar (Placed after audit trail) */}
             {(() => {
               const normStatus = getNormalizedStatus(selectedLead.status);
@@ -3314,24 +3450,14 @@ const setFilters = (newFilters: {
                       </Button>
                     )}
 
-                    {isBankChecker && normStatus === "IN_PROCESS" && (
-                      <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-xs" onClick={() => {
-                        const prefilledAmt = Number(selectedLead.sanction_amount || selectedLead.loan_amount_required || (selectedLead as any).loan_amount || 0);
-                        setSanctionAmount(prefilledAmt);
-                        setSanctionLetterNo(selectedLead.sanction_letter_no || "");
-                        setSanctionDate(selectedLead.sanction_date ? String(selectedLead.sanction_date).split("T")[0] : new Date().toISOString().split("T")[0]);
-                        setSanctionRemarks("");
-                        setIsSanctionModalOpen(true);
-                      }}>
-                        <FileCheck className="h-3.5 w-3.5 mr-1" />
-                        Sanction Lead
-                      </Button>
-                    )}
-
-                    {isBankChecker && normStatus === "SANCTIONED" && (
-                      <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs" onClick={() => openDisbursementModal(selectedLead)}>
-                        <Banknote className="h-3.5 w-3.5 mr-1" />
-                        Disburse Lead
+                    {isBankChecker && ["IN_PROCESS", "SANCTIONED", "MANUAL_REVIEW"].includes(normStatus) && (
+                      <Button
+                        size="sm"
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs shadow-xs"
+                        onClick={() => openCbsCheckModal(selectedLead)}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 mr-1" />
+                        Check CBS Status
                       </Button>
                     )}
 
@@ -3438,105 +3564,423 @@ const setFilters = (newFilters: {
         </form>
       </Modal>
 
-      {/* Sanction Modal */}
-      <Modal open={isSanctionModalOpen} onClose={() => setIsSanctionModalOpen(false)} title="Sanction Lead Application">
-        <form onSubmit={handleSanctionSubmit} className="space-y-4 text-sm">
-          <div className="flex items-center justify-between p-3.5 rounded-xl border border-emerald-200/80 bg-emerald-50/70 text-emerald-900">
+      {/* Check CBS Status & Confirm Modal (Checker Only) */}
+      <Modal
+        open={isCbsCheckModalOpen}
+        onClose={() => {
+          if (!checkingCbs && !confirmingCbs) {
+            setIsCbsCheckModalOpen(false);
+          }
+        }}
+        title="Check CBS Lead Status"
+        width="max-w-2xl"
+      >
+        <div className="space-y-4 text-sm">
+          {/* Lead Context Header */}
+          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="p-2 bg-emerald-100 rounded-lg text-emerald-700 shrink-0">
-                <Banknote className="h-5 w-5" />
+              <div className="p-2 bg-indigo-100 rounded-lg text-indigo-700 shrink-0">
+                <ShieldCheck className="h-5 w-5" />
               </div>
               <div>
-                <p className="font-bold text-sm sm:text-base text-emerald-950">Sanction Status</p>
-                <p className="text-xs text-emerald-700 font-medium">Application will transition to SANCTIONED</p>
+                <p className="font-bold text-indigo-950">
+                  {selectedLead?.CustName || selectedLead?.entity_name || "Lead Application"}
+                </p>
+                <p className="text-xs text-indigo-700 font-medium">
+                  Ref: <span className="font-mono">{selectedLead?.application_id || selectedLead?.lead_uuid}</span>
+                </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tracking-wide bg-emerald-100 text-emerald-800 border border-emerald-300 uppercase">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              SANCTIONED
-            </span>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2 py-1 rounded-md bg-white border border-indigo-200 text-indigo-900 font-mono font-semibold">
+                PAN: {selectedLead?.pan_no || "N/A"}
+              </span>
+              <span className="px-2 py-1 rounded-md bg-white border border-indigo-200 text-indigo-900 font-mono font-semibold">
+                DSA: {selectedLead?.dsa?.dsa_code || selectedLead?.DSACode || "N/A"}
+              </span>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Sanction Amount (₹) *
+          {/* Step 1: Query CBS Form */}
+          <form onSubmit={handleCbsStatusQuery} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                  Loan Account No. (FORACID) *
                 </label>
-                {Boolean(selectedLead?.loan_amount_required) && (
-                  <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded font-medium">
-                    Requested: ₹{Number(selectedLead?.loan_amount_required).toLocaleString("en-IN")}
-                  </span>
-                )}
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. 08280127240"
+                  value={cbsLoanAccountNo}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/[^A-Za-z0-9]/g, "");
+                    setCbsLoanAccountNo(val);
+                    if (val.length >= 6) {
+                      setCbsLoanAccountError(null);
+                    }
+                  }}
+                  className={cn(
+                    "w-full h-10 rounded-lg border bg-white px-3.5 text-sm font-bold font-mono text-slate-900 shadow-2xs transition-all",
+                    cbsLoanAccountError
+                      ? "border-rose-400 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                      : "border-slate-200 hover:border-slate-300 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  )}
+                />
+                {cbsLoanAccountError && <p className="text-rose-600 font-semibold text-xs mt-1">{cbsLoanAccountError}</p>}
               </div>
-              <input
-                type="number"
-                required
-                min={1}
-                value={sanctionAmount || ""}
-                onChange={(e) => setSanctionAmount(Number(e.target.value))}
-                className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-bold font-mono text-slate-900 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                Sanction Number *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. SL-2026-9081"
-                value={sanctionLetterNo}
-                onChange={(e) => setSanctionLetterNo(e.target.value)}
-                className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-semibold font-mono text-slate-900 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-              />
-            </div>
-          </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-              Sanction Date *
-            </label>
-            <input
-              type="date"
-              required
-              value={sanctionDate}
-              onChange={(e) => setSanctionDate(e.target.value)}
-              className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-900 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all cursor-pointer"
-            />
-          </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                  Last Execution Date *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={cbsExecutionDate}
+                  onChange={(e) => setCbsExecutionDate(e.target.value)}
+                  className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-900 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all cursor-pointer"
+                />
+              </div>
+            </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-              Sanction Remarks
-            </label>
-            <textarea
-              rows={2}
-              value={sanctionRemarks}
-              onChange={(e) => setSanctionRemarks(e.target.value)}
-              placeholder="Add optional sanction notes or credit committee conditions..."
-              className="w-full rounded-lg border border-slate-200 bg-white p-3.5 text-sm text-slate-900 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all resize-none min-h-[80px]"
-            />
-          </div>
+            <div className="flex justify-end pt-1">
+              <Button
+                type="submit"
+                disabled={checkingCbs || confirmingCbs}
+                className="h-9 px-4 text-xs sm:text-sm font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs gap-2"
+              >
+                {checkingCbs ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Checking CBS Status...</span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="h-4 w-4" />
+                    <span>{activeCbsCheck ? "Re-check CBS Status" : "Fetch CBS Status"}</span>
+                  </>
+                )}
+              </Button>
+            </div>
+          </form>
+
+          {/* Step 2: Human-Readable Response & Deviation Selection */}
+          {activeCbsCheck && (
+            <div className="space-y-4">
+              {activeCbsCheck.verification_status === "MATCHED_READY" ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-emerald-900 font-bold text-sm">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                      <span>PAN & DSA Code Matched with Lead</span>
+                    </div>
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 uppercase">
+                      Target Status: {activeCbsCheck.detected_outcome}
+                    </span>
+                  </div>
+                  <p className="text-xs text-emerald-800">
+                    {activeCbsCheck.cbs_message || "CBS returned valid account records."} Review details below and confirm to update the lead.
+                  </p>
+                </div>
+              ) : (
+                <div
+                  className={cn(
+                    "rounded-xl border p-3.5 space-y-1",
+                    activeCbsCheck.verification_status === "NO_RECORDS"
+                      ? "border-amber-200 bg-amber-50/70 text-amber-900"
+                      : "border-rose-200 bg-rose-50/70 text-rose-900"
+                  )}
+                >
+                  <div className="flex items-center gap-2 font-bold text-sm">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>
+                      {activeCbsCheck.verification_status === "MISMATCH"
+                        ? "Verification Mismatch — Lead Not Updated"
+                        : activeCbsCheck.verification_status === "NO_RECORDS"
+                        ? "No Records Found in CBS"
+                        : "CBS API Request Failed"}
+                    </span>
+                  </div>
+                  <p className="text-xs font-medium">
+                    {activeCbsCheck.mismatch_reason || activeCbsCheck.cbs_message || "Unable to verify CBS details."}
+                  </p>
+                </div>
+              )}
+
+              {/* Human-Readable Returned CBS Records */}
+              {Array.isArray(activeCbsCheck.parsed_records) && activeCbsCheck.parsed_records.length > 0 && (
+                <div className="rounded-xl border border-slate-200 overflow-x-auto bg-white">
+                  <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+                    <span className="font-bold text-slate-700 uppercase tracking-wider">CBS Account & Tranche Details</span>
+                    <span className="font-mono text-[11px] text-slate-500">Ref: {activeCbsCheck.request_uuid || "—"}</span>
+                  </div>
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50/70 text-slate-600 font-bold uppercase text-[10px] border-b border-slate-200">
+                      <tr>
+                        <th className="p-2.5">Account / CIF</th>
+                        <th className="p-2.5">Account Name</th>
+                        <th className="p-2.5">PAN / DSA</th>
+                        <th className="p-2.5">Scheme</th>
+                        <th className="p-2.5">Sanction</th>
+                        <th className="p-2.5">Disbursement</th>
+                        <th className="p-2.5">Clear Bal.</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {activeCbsCheck.parsed_records.map((rec, i) => (
+                        <tr key={i}>
+                          <td className="p-2.5 font-mono">
+                            <div className="font-bold text-slate-900">{rec.foracid || "—"}</div>
+                            <div className="text-[10px] text-slate-500">CIF: {rec.cif_id || "—"}</div>
+                          </td>
+                          <td className="p-2.5">
+                            <div className="font-semibold text-slate-800">{rec.acct_name || "—"}</div>
+                            <div className="text-[10px] text-slate-500">{rec.br_name || rec.sol_id || "—"}</div>
+                          </td>
+                          <td className="p-2.5 font-mono">
+                            <div className="font-semibold text-slate-800">{rec.pan || "—"}</div>
+                            <div className="text-[10px] text-slate-500">{rec.dsa_code || "—"}</div>
+                          </td>
+                          <td className="p-2.5 text-slate-700">
+                            <div>{[rec.schm_type, rec.schm_code].filter(Boolean).join(" / ") || "—"}</div>
+                            <div className="text-[10px] text-slate-500">Open: {rec.acct_opn_date ? formatDate(rec.acct_opn_date) : "—"}</div>
+                          </td>
+                          <td className="p-2.5 font-mono">
+                            <div className="font-bold text-emerald-700">{formatCurrency(Number(rec.sanct_amt || 0))}</div>
+                            <div className="text-[10px] text-slate-500">{rec.sanc_date ? formatDate(rec.sanc_date) : "—"}</div>
+                          </td>
+                          <td className="p-2.5 font-mono">
+                            <div className="font-bold text-indigo-700">{formatCurrency(Number(rec.disb_amt || 0))}</div>
+                            <div className="text-[10px] text-slate-500">{rec.disb_date ? formatDate(rec.disb_date) : "—"}</div>
+                          </td>
+                          <td className="p-2.5 font-mono text-slate-700">{formatCurrency(Number(rec.clr_bal_amt || 0))}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Deviation Selection (when MATCHED_READY and target status is DISBURSED) */}
+              {activeCbsCheck.verification_status === "MATCHED_READY" &&
+                activeCbsCheck.detected_outcome === "DISBURSED" && (
+                  <div className="space-y-3 bg-amber-50/60 p-4 rounded-xl border border-amber-200/80">
+                    <div
+                      className={cn(
+                        "grid gap-3 items-start",
+                        hasDeviation === "Yes" ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-1"
+                      )}
+                    >
+                      <div>
+                        <label className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 whitespace-nowrap h-4 flex items-center">
+                          Has Deviation? *
+                        </label>
+                        <Select
+                          value={hasDeviation}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setHasDeviation(nextVal);
+                            if (nextVal === "No") {
+                              setDeviationType("");
+                              setDeviationOptions([]);
+                              setSelectedDeviations([]);
+                              setDeviationSearch("");
+                            }
+                          }}
+                          buttonClassName="border-amber-200 focus:border-amber-500 focus:ring-amber-500/20"
+                        >
+                          <option value="No">No</option>
+                          <option value="Yes">Yes</option>
+                        </Select>
+                      </div>
+
+                      {hasDeviation === "Yes" && (
+                        <div>
+                          <label className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 whitespace-nowrap h-4 flex items-center">
+                            Deviation Type *
+                          </label>
+                          <Select
+                            value={deviationType}
+                            required={hasDeviation === "Yes"}
+                            onChange={(e) => {
+                              const nextType = e.target.value;
+                              setDeviationType(nextType);
+                              setSelectedDeviations([]);
+                              setDeviationSearch("");
+                              loadDeviationOptions(nextType);
+                            }}
+                            buttonClassName="border-amber-200 focus:border-amber-500 focus:ring-amber-500/20"
+                          >
+                            <option value="">-- Select Deviation Type --</option>
+                            {(deviationTypes.length > 0
+                              ? deviationTypes.map((dt: any) => dt.meta_value || dt.meta_key)
+                              : ["Non-Financial", "Allowed Financial", "Not-allowed Financial"]
+                            ).map((label: string) => (
+                              <option key={label} value={label}>
+                                {label}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                      )}
+
+                      {hasDeviation === "Yes" && (
+                        <div>
+                          <label className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 whitespace-nowrap h-4 flex items-center">
+                            Deviation Count *
+                          </label>
+                          <input
+                            type="number"
+                            readOnly
+                            value={selectedDeviations.length}
+                            className="w-full h-10 rounded-lg border border-amber-200 bg-amber-100/60 px-3 text-sm text-amber-950 shadow-2xs font-mono font-bold cursor-not-allowed"
+                            title="Automatically calculated from selected deviations"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {hasDeviation === "Yes" && deviationType && (
+                      <div className="space-y-2 pt-2 border-t border-amber-200/70">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
+                            Deviation List *
+                          </label>
+                          <div className="flex items-center gap-2 text-xs">
+                            {selectedDeviations.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedDeviations([])}
+                                className="font-medium text-amber-800 hover:text-amber-950 hover:underline cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-900">
+                              {selectedDeviations.length} of {deviationOptions.length} selected
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg border border-amber-200 bg-white overflow-hidden">
+                          {deviationOptions.length > 4 && (
+                            <div className="p-2 border-b border-slate-100 bg-slate-50/60">
+                              <div className="relative">
+                                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                <input
+                                  type="text"
+                                  value={deviationSearch}
+                                  onChange={(e) => setDeviationSearch(e.target.value)}
+                                  placeholder="Search deviations..."
+                                  className="h-8 w-full rounded-md border border-slate-200 bg-white pl-8 pr-7 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-amber-500"
+                                />
+                                {deviationSearch && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeviationSearch("")}
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {loadingDeviationOptions ? (
+                            <div className="p-4 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600" />
+                              Loading deviations...
+                            </div>
+                          ) : filteredDeviationOptions.length === 0 ? (
+                            <div className="p-4 text-center text-xs text-slate-400">
+                              No deviations found for selected type.
+                            </div>
+                          ) : (
+                            <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
+                              {filteredDeviationOptions.map((opt: any) => {
+                                const label = String(opt.meta_value || opt.meta_key);
+                                const checked = selectedDeviations.includes(label);
+                                return (
+                                  <label
+                                    key={opt.meta_key || label}
+                                    className={cn(
+                                      "flex items-start gap-2.5 px-3 py-2 text-xs cursor-pointer transition-colors",
+                                      checked ? "bg-amber-50/80 text-amber-950 font-semibold" : "text-slate-700 hover:bg-slate-50"
+                                    )}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleDeviationItem(label)}
+                                      className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
+                                    />
+                                    <span className="leading-snug">{label}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+              {activeCbsCheck.verification_status === "MATCHED_READY" && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                    Checker Remarks (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={cbsConfirmRemarks}
+                    onChange={(e) => setCbsConfirmRemarks(e.target.value)}
+                    placeholder="Add optional remarks for audit trail..."
+                    className="w-full rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-900 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all resize-none"
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-200/80">
             <Button
               type="button"
               variant="outline"
-              onClick={() => setIsSanctionModalOpen(false)}
+              disabled={checkingCbs || confirmingCbs}
+              onClick={() => setIsCbsCheckModalOpen(false)}
               className="h-10 px-4.5 text-sm font-semibold rounded-lg border-slate-200 hover:bg-slate-50 text-slate-700 shadow-2xs"
             >
-              Cancel
+              Close
             </Button>
-            <Button
-              type="submit"
-              className="h-10 px-5 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs gap-2"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              <span>Confirm Sanction</span>
-            </Button>
+            {activeCbsCheck?.verification_status === "MATCHED_READY" && !activeCbsCheck.is_applied && (
+              <Button
+                type="button"
+                disabled={confirmingCbs}
+                onClick={handleCbsConfirmSubmit}
+                className="h-10 px-5 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs gap-2"
+              >
+                {confirmingCbs ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Updating...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>
+                      {activeCbsCheck.detected_outcome === "DISBURSED"
+                        ? "Confirm & Mark Disbursed"
+                        : "Confirm & Mark Sanctioned"}
+                    </span>
+                  </>
+                )}
+              </Button>
+            )}
           </div>
-        </form>
+        </div>
       </Modal>
 
       {/* Reject Modal */}
@@ -3578,249 +4022,6 @@ const setFilters = (newFilters: {
             >
               <XCircle className="h-4 w-4" />
               <span>Reject Lead</span>
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Manual Disbursement Modal */}
-      <Modal open={isDisburseModalOpen} onClose={() => setIsDisburseModalOpen(false)} title="Mark Lead Disbursement" width="max-w-xl">
-        <form onSubmit={handleDisburseSubmit} className="space-y-4 text-sm">
-          <div className="flex items-center gap-3 p-3.5 rounded-xl border border-emerald-200/80 bg-emerald-50/70 text-emerald-900">
-            <div className="p-2 bg-emerald-100 rounded-lg text-emerald-700 shrink-0">
-              <Banknote className="h-5 w-5" />
-            </div>
-            <p className="font-bold text-sm sm:text-base text-emerald-950">Loan Disbursement Confirmation</p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                Disbursement Date *
-              </label>
-              <input
-                type="date"
-                required
-                value={disbursementDate}
-                onChange={(e) => setDisbursementDate(e.target.value)}
-                className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-900 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all cursor-pointer"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                Disbursed Amount (₹) *
-              </label>
-              <input
-                type="number"
-                required
-                min={1}
-                value={disbursedAmount}
-                onChange={(e) => setDisbursedAmount(e.target.value)}
-                className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-bold font-mono text-slate-900 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-              Loan Account No. * (Numeric, min 8 digits)
-            </label>
-            <input
-              type="text"
-              required
-              placeholder="Loan Account Number (e.g. 10023456789)"
-              value={loanAccountNo}
-              onChange={(e) => {
-                const val = e.target.value.replace(/\D/g, "");
-                setLoanAccountNo(val);
-                if (val.length >= 8) {
-                  setLoanAccountError(null);
-                }
-              }}
-              className={cn(
-                "w-full h-10 rounded-lg border bg-white px-3.5 text-sm font-bold font-mono text-slate-900 shadow-2xs transition-all",
-                loanAccountError
-                  ? "border-rose-400 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
-                  : "border-slate-200 hover:border-slate-300 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-              )}
-            />
-            {loanAccountError && <p className="text-rose-600 font-semibold text-xs mt-1.5">{loanAccountError}</p>}
-          </div>
-
-          <div className="space-y-3 bg-amber-50/60 p-4 rounded-xl border border-amber-200/80">
-            <div className={cn(
-              "grid gap-3 items-start",
-              hasDeviation === "Yes" ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-1"
-            )}>
-              <div>
-                <label className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 whitespace-nowrap h-4 flex items-center">
-                  Has Deviation? *
-                </label>
-                <Select
-                  value={hasDeviation}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setHasDeviation(nextVal);
-                    if (nextVal === "No") {
-                      setDeviationType("");
-                      setDeviationOptions([]);
-                      setSelectedDeviations([]);
-                      setDeviationSearch("");
-                    }
-                  }}
-                  buttonClassName="border-amber-200 focus:border-amber-500 focus:ring-amber-500/20"
-                >
-                  <option value="No">No</option>
-                  <option value="Yes">Yes</option>
-                </Select>
-              </div>
-
-              {hasDeviation === "Yes" && (
-                <div>
-                  <label className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 whitespace-nowrap h-4 flex items-center">
-                    Deviation Type *
-                  </label>
-                  <Select
-                    value={deviationType}
-                    required={hasDeviation === "Yes"}
-                    onChange={(e) => {
-                      const nextType = e.target.value;
-                      setDeviationType(nextType);
-                      setSelectedDeviations([]);
-                      setDeviationSearch("");
-                      loadDeviationOptions(nextType);
-                    }}
-                    buttonClassName="border-amber-200 focus:border-amber-500 focus:ring-amber-500/20"
-                  >
-                    <option value="">-- Select Deviation Type --</option>
-                    {(deviationTypes.length > 0
-                      ? deviationTypes.map((dt: any) => dt.meta_value || dt.meta_key)
-                      : ["Non-Financial", "Allowed Financial", "Not-allowed Financial"]
-                    ).map((label: string) => (
-                      <option key={label} value={label}>{label}</option>
-                    ))}
-                  </Select>
-                </div>
-              )}
-
-              {hasDeviation === "Yes" && (
-                <div>
-                  <label className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 whitespace-nowrap h-4 flex items-center">
-                    Deviation Count *
-                  </label>
-                  <input
-                    type="number"
-                    readOnly
-                    value={selectedDeviations.length}
-                    className="w-full h-10 rounded-lg border border-amber-200 bg-amber-100/60 px-3 text-sm text-amber-950 shadow-2xs font-mono font-bold cursor-not-allowed"
-                    title="Automatically calculated from selected deviations"
-                  />
-                </div>
-              )}
-            </div>
-
-            {hasDeviation === "Yes" && deviationType && (
-              <div className="space-y-2 pt-2 border-t border-amber-200/70">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
-                    Deviation List *
-                  </label>
-                  <div className="flex items-center gap-2 text-xs">
-                    {selectedDeviations.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedDeviations([])}
-                        className="font-medium text-amber-800 hover:text-amber-950 hover:underline cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    )}
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-900">
-                      {selectedDeviations.length} of {deviationOptions.length} selected
-                    </span>
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-amber-200 bg-white overflow-hidden">
-                  {deviationOptions.length > 4 && (
-                    <div className="p-2 border-b border-slate-100 bg-slate-50/60">
-                      <div className="relative">
-                        <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={deviationSearch}
-                          onChange={(e) => setDeviationSearch(e.target.value)}
-                          placeholder="Search deviations..."
-                          className="h-8 w-full rounded-md border border-slate-200 bg-white pl-8 pr-7 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-amber-500"
-                        />
-                        {deviationSearch && (
-                          <button
-                            type="button"
-                            onClick={() => setDeviationSearch("")}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {loadingDeviationOptions ? (
-                    <div className="p-4 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600" />
-                      Loading deviations...
-                    </div>
-                  ) : filteredDeviationOptions.length === 0 ? (
-                    <div className="p-4 text-center text-xs text-slate-400">
-                      No deviations found for selected type.
-                    </div>
-                  ) : (
-                    <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
-                      {filteredDeviationOptions.map((opt: any) => {
-                        const label = String(opt.meta_value || opt.meta_key);
-                        const checked = selectedDeviations.includes(label);
-                        return (
-                          <label
-                            key={opt.meta_key || label}
-                            className={cn(
-                              "flex items-start gap-2.5 px-3 py-2 text-xs cursor-pointer transition-colors",
-                              checked ? "bg-amber-50/80 text-amber-950 font-semibold" : "text-slate-700 hover:bg-slate-50"
-                            )}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleDeviationItem(label)}
-                              className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
-                            />
-                            <span className="leading-snug">{label}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-200/80">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setIsDisburseModalOpen(false)}
-              className="h-10 px-4.5 text-sm font-semibold rounded-lg border-slate-200 hover:bg-slate-50 text-slate-700 shadow-2xs"
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              className="h-10 px-5 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs gap-2"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              <span>Confirm Disbursement</span>
             </Button>
           </div>
         </form>
@@ -4430,6 +4631,7 @@ function FilterBar({ onReset, onApply, filters, onChange, hasActiveFilters }: Fi
             <option value="QUERY">Query Raised</option>
             <option value="SANCTIONED">Sanctioned</option>
             <option value="DISBURSED">Disbursed</option>
+            <option value="MANUAL_REVIEW">Manual Review</option>
             <option value="REJECTED">Rejected</option>
             <option value="CANCELLED">Cancelled</option>
           </Select>
@@ -4511,16 +4713,14 @@ interface LeadsTableProps {
   onEdit: (lead: any) => void;
   onForwardToChecker: (id: number) => void;
   onRaiseQuery: (lead: any) => void;
-  onSanction: (lead: any) => void;
+  onCheckCbs: (lead: any) => void;
   onReject: (lead: any) => void;
-  onDisburse: (lead: any) => void;
   onCancel: (lead: any) => void;
-  onUpdateStatus: (id: number, status: string) => void;
   currentUser: any;
   isBankUser: boolean;
 }
 
-function LeadsTable({ leads, isLoading, onViewDetail, onEdit, onForwardToChecker, onRaiseQuery, onSanction, onReject, onDisburse, onCancel, onUpdateStatus, currentUser, isBankUser }: LeadsTableProps) {
+function LeadsTable({ leads, isLoading, onViewDetail, onEdit, onForwardToChecker, onRaiseQuery, onCheckCbs, onReject, onCancel, currentUser, isBankUser }: LeadsTableProps) {
   const getStatusActions = (lead: any) => {
     const actions = [];
     if (isBankUser) {
@@ -4540,11 +4740,11 @@ function LeadsTable({ leads, isLoading, onViewDetail, onEdit, onForwardToChecker
           </Button>
         );
       }
-      if (lead.status === "SANCTIONED" && (currentUser?.role || (currentUser as any)?.role_name || "").toLowerCase().includes("checker")) {
+      if (["IN_PROCESS", "SANCTIONED", "MANUAL_REVIEW"].includes(lead.status) && (currentUser?.role || (currentUser as any)?.role_name || "").toLowerCase().includes("checker")) {
         actions.push(
-          <Button key="disburse" size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => onDisburse(lead)}>
-            <Banknote className="h-3.5 w-3.5 mr-1" />
-            Disburse
+          <Button key="check-cbs" size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white" onClick={() => onCheckCbs(lead)}>
+            <ShieldCheck className="h-3.5 w-3.5 mr-1" />
+            Check CBS Status
           </Button>
         );
       }

@@ -2218,6 +2218,10 @@ export const adminApi = {
     dsa_id?: number;
     mobile?: string;
     email?: string;
+    name?: string;
+    dob?: string;
+    father_name?: string;
+    provider?: string;
   }): Promise<KycApiResponse<any>> => {
     return request<KycApiResponse<any>>("/v1/kyc/scoreme/pan-advance", {
       method: "POST",
@@ -2324,8 +2328,11 @@ export const getMasterValues = async (params: { group?: string; call_type?: stri
   return request<any>(url, { method: "GET" });
 };
 
-export const verifyPanAdvance = async (pan: string): Promise<any> => {
-  return adminApi.verifyPanAdvance({ pan });
+export const verifyPanAdvance = async (
+  pan: string,
+  extra?: { name?: string; dob?: string; father_name?: string; provider?: string }
+): Promise<any> => {
+  return adminApi.verifyPanAdvance({ pan, ...extra });
 };
 
 export const fetchBranchesDropdown = async (): Promise<any> => {

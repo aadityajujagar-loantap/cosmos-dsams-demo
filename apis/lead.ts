@@ -35,6 +35,51 @@ export interface LeadStatusHistory {
   created_at: string;
 }
 
+export interface CbsLeadRecord {
+  dsa_code?: string;
+  region?: string;
+  sub_region?: string;
+  sol_id?: string;
+  br_name?: string;
+  cif_id?: string;
+  foracid?: string;
+  acct_name?: string;
+  schm_type?: string;
+  gl_sub_head_code?: string;
+  schm_code?: string;
+  acct_opn_date?: string | null;
+  sanc_date?: string | null;
+  disb_date?: string | null;
+  sanct_amt?: number;
+  disb_amt?: number;
+  clr_bal_amt?: number;
+  pan?: string;
+}
+
+export interface LeadCbsStatusCheck {
+  id: number;
+  lead_id: number;
+  checked_by?: number | null;
+  checked_by_user?: { id: number; name: string } | null;
+  checkedBy?: { id: number; name: string } | null;
+  loan_account_no: string;
+  last_execution_date: string;
+  request_uuid?: string | null;
+  cbs_status?: string | null;
+  success_or_failure?: string | null;
+  cbs_message?: string | null;
+  verification_status: 'MATCHED_READY' | 'MISMATCH' | 'NO_RECORDS' | 'API_FAILED' | string;
+  mismatch_reason?: string | null;
+  detected_outcome?: 'SANCTIONED' | 'DISBURSED' | string | null;
+  parsed_records?: CbsLeadRecord[] | null;
+  is_applied: boolean;
+  applied_at?: string | null;
+  applied_by?: number | null;
+  applied_status?: string | null;
+  applied_updates?: Record<string, any> | null;
+  created_at: string;
+}
+
 export interface LeadData {
   id?: number;
   lead_uuid?: string;
@@ -96,6 +141,7 @@ export interface LeadData {
   facilities?: LeadFacility[];
   queries?: LeadQuery[];
   status_histories?: LeadStatusHistory[];
+  cbs_status_checks?: LeadCbsStatusCheck[];
   created_at?: string;
 }
 
@@ -161,34 +207,33 @@ export const respondLeadQuery = async (queryId: number, responseText: string): P
   return request(`/leads/queries/${queryId}/respond`, { method: 'POST', body: JSON.stringify({ response_text: responseText }) });
 };
 
-export const sanctionLead = async (id: string | number, sanctionData: { sanction_amount: number; sanction_letter_no?: string; sanction_date?: string; remarks?: string }): Promise<any> => {
-  return request(`/leads/${id}/sanction`, { method: 'POST', body: JSON.stringify(sanctionData) });
+export const checkLeadCbsStatus = async (
+  id: string | number,
+  payload: { loan_account_no: string; last_execution_date: string }
+): Promise<any> => {
+  return request(`/leads/${id}/check-cbs-status`, { method: 'POST', body: JSON.stringify(payload) });
+};
+
+export const confirmLeadCbsStatus = async (
+  id: string | number,
+  payload: {
+    cbs_check_id: number;
+    has_deviation?: boolean;
+    deviation_type?: string | null;
+    deviation_count?: number | null;
+    deviation_items?: string[] | null;
+    remarks?: string;
+  }
+): Promise<any> => {
+  return request(`/leads/${id}/confirm-cbs-status`, { method: 'POST', body: JSON.stringify(payload) });
 };
 
 export const rejectLead = async (id: string | number, rejection_reason: string): Promise<any> => {
   return request(`/leads/${id}/reject`, { method: 'POST', body: JSON.stringify({ rejection_reason }) });
 };
 
-export const disburseLead = async (id: string | number, disbursementData: {
-  disbursed_amount?: number;
-  disbursement_date?: string;
-  loan_account_no?: string | null;
-  has_deviation?: boolean;
-  deviation_type?: string | null;
-  deviation_count?: number | null;
-  deviation_items?: string[] | null;
-  facilities?: LeadFacility[];
-  remarks?: string;
-}): Promise<any> => {
-  return request(`/leads/${id}/disburse`, { method: 'POST', body: JSON.stringify(disbursementData) });
-};
-
 export const cancelLead = async (id: string | number, cancellation_reason: string): Promise<any> => {
   return request(`/leads/${id}/cancel`, { method: 'POST', body: JSON.stringify({ cancellation_reason }) });
-};
-
-export const updateLeadStatus = async (id: string | number, statusData: { status: string; remarks?: string }): Promise<any> => {
-  return request(`/leads/${id}/update-status`, { method: 'POST', body: JSON.stringify(statusData) });
 };
 
 export const fetchLeadReports = async (params?: Record<string, any>): Promise<any> => {
