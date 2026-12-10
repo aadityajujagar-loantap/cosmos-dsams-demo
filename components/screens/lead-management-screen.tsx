@@ -590,7 +590,9 @@ export function LeadManagementScreen() {
     if (s.includes("PROCESS")) return "IN_PROCESS";
     if (s.includes("QUERY")) return "QUERY";
     if (s.includes("SANCTION")) return "SANCTIONED";
+    if (s.includes("READY")) return "READY_TO_DISBURSE";
     if (s.includes("DISBURSE")) return "DISBURSED";
+    if (s.includes("MANUAL")) return "MANUAL_REVIEW";
     if (s.includes("REJECT")) return "REJECTED";
     if (s.includes("CANCEL")) return "CANCELLED";
     return s;
@@ -1812,7 +1814,9 @@ const setFilters = (newFilters: {
                     IN_PROCESS: { label: lead.status || "IN PROCESS", bg: "bg-amber-50/80", text: "text-amber-700", border: "border-amber-200/80", dot: "bg-amber-500" },
                     QUERY: { label: lead.status || "QUERY", bg: "bg-purple-50/80", text: "text-purple-700", border: "border-purple-200/80", dot: "bg-purple-500" },
                     SANCTIONED: { label: lead.status || "SANCTIONED", bg: "bg-emerald-50/80", text: "text-emerald-700", border: "border-emerald-200/80", dot: "bg-emerald-500" },
+                    READY_TO_DISBURSE: { label: "READY TO DISBURSE", bg: "bg-indigo-50/80", text: "text-indigo-700", border: "border-indigo-200/80", dot: "bg-indigo-500" },
                     DISBURSED: { label: lead.status || "DISBURSED", bg: "bg-teal-50/80", text: "text-teal-700", border: "border-teal-200/80", dot: "bg-teal-500" },
+                    MANUAL_REVIEW: { label: "MANUAL REVIEW", bg: "bg-orange-50/80", text: "text-orange-700", border: "border-orange-200/80", dot: "bg-orange-500" },
                     REJECTED: { label: lead.status || "REJECTED", bg: "bg-rose-50/80", text: "text-rose-700", border: "border-rose-200/80", dot: "bg-rose-500" },
                     CANCELLED: { label: lead.status || "CANCELLED", bg: "bg-slate-100/80", text: "text-slate-600", border: "border-slate-200/80", dot: "bg-slate-400" },
                   };
@@ -4328,6 +4332,7 @@ function FilterBar({ onReset, onApply, filters, onChange, hasActiveFilters }: Fi
             <option value="IN_PROCESS">In Process</option>
             <option value="QUERY">Query Raised</option>
             <option value="SANCTIONED">Sanctioned</option>
+            <option value="READY_TO_DISBURSE">Ready to Disburse</option>
             <option value="DISBURSED">Disbursed</option>
             <option value="REJECTED">Rejected</option>
             <option value="CANCELLED">Cancelled</option>
