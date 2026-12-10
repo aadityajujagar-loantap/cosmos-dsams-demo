@@ -592,6 +592,7 @@ export function LeadManagementScreen() {
     if (s.includes("PROCESS")) return "IN_PROCESS";
     if (s.includes("QUERY")) return "QUERY";
     if (s.includes("SANCTION")) return "SANCTIONED";
+    if (s.includes("READY")) return "READY_TO_DISBURSE";
     if (s.includes("DISBURSE")) return "DISBURSED";
     if (s.includes("MANUAL")) return "MANUAL_REVIEW";
     if (s.includes("REJECT")) return "REJECTED";
@@ -735,6 +736,7 @@ export function LeadManagementScreen() {
   const [cbsLoanAccountError, setCbsLoanAccountError] = useState<string | null>(null);
   const [cbsExecutionDate, setCbsExecutionDate] = useState(new Date().toISOString().split("T")[0]);
   const [checkingCbs, setCheckingCbs] = useState(false);
+  const [loadingCbsModalData, setLoadingCbsModalData] = useState(false);
   const [confirmingCbs, setConfirmingCbs] = useState(false);
   const [activeCbsCheck, setActiveCbsCheck] = useState<LeadCbsStatusCheck | null>(null);
   const [cbsConfirmRemarks, setCbsConfirmRemarks] = useState("");
@@ -1431,7 +1433,7 @@ const setFilters = (newFilters: {
     );
   };
 
-  const openCbsCheckModal = (lead: LeadData) => {
+  const openCbsCheckModal = async (lead: LeadData) => {
     setSelectedLead(lead);
     const existingAcct =
       lead.facilities?.find((f) => Boolean(f.loan_account_no))?.loan_account_no || "";
@@ -1449,11 +1451,48 @@ const setFilters = (newFilters: {
       loadStaticMasterData();
     }
     setIsCbsCheckModalOpen(true);
+
+    if (getNormalizedStatus(lead.status) === "READY_TO_DISBURSE" && lead.id) {
+      const preloadedCheck = (lead.cbs_status_checks || []).find(
+        (c) => c.verification_status === "MATCHED_READY" && !c.is_applied
+      ) || null;
+      if (preloadedCheck) {
+        setActiveCbsCheck(preloadedCheck);
+        setCbsLoanAccountNo(preloadedCheck.loan_account_no || existingAcct);
+        if (preloadedCheck.last_execution_date) {
+          setCbsExecutionDate(String(preloadedCheck.last_execution_date).split("T")[0]);
+        }
+      } else {
+        try {
+          setLoadingCbsModalData(true);
+          const res = await fetchLeadById(lead.id);
+          if (res?.status === "success" && res.data) {
+            const fullLead: LeadData = res.data;
+            setSelectedLead(fullLead);
+            const pendingCheck = (fullLead.cbs_status_checks || []).find(
+              (c) => c.verification_status === "MATCHED_READY" && !c.is_applied
+            ) || null;
+            setActiveCbsCheck(pendingCheck);
+            if (pendingCheck) {
+              setCbsLoanAccountNo(pendingCheck.loan_account_no || existingAcct);
+              if (pendingCheck.last_execution_date) {
+                setCbsExecutionDate(String(pendingCheck.last_execution_date).split("T")[0]);
+              }
+            }
+          }
+        } catch (err) {
+          toast({ title: "Error", description: "Failed to load synced CBS details.", variant: "error" });
+        } finally {
+          setLoadingCbsModalData(false);
+        }
+      }
+    }
   };
 
   const handleCbsStatusQuery = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedLead?.id) return;
+    if (getNormalizedStatus(selectedLead.status) === "READY_TO_DISBURSE") return;
 
     const acct = cbsLoanAccountNo.trim();
     if (!acct) {
@@ -1851,6 +1890,7 @@ const setFilters = (newFilters: {
                     IN_PROCESS: { label: lead.status || "IN PROCESS", bg: "bg-amber-50/80", text: "text-amber-700", border: "border-amber-200/80", dot: "bg-amber-500" },
                     QUERY: { label: lead.status || "QUERY", bg: "bg-purple-50/80", text: "text-purple-700", border: "border-purple-200/80", dot: "bg-purple-500" },
                     SANCTIONED: { label: lead.status || "SANCTIONED", bg: "bg-emerald-50/80", text: "text-emerald-700", border: "border-emerald-200/80", dot: "bg-emerald-500" },
+                    READY_TO_DISBURSE: { label: "READY TO DISBURSE", bg: "bg-indigo-50/80", text: "text-indigo-700", border: "border-indigo-200/80", dot: "bg-indigo-500" },
                     DISBURSED: { label: lead.status || "DISBURSED", bg: "bg-teal-50/80", text: "text-teal-700", border: "border-teal-200/80", dot: "bg-teal-500" },
                     MANUAL_REVIEW: { label: "MANUAL REVIEW", bg: "bg-orange-50/80", text: "text-orange-700", border: "border-orange-200/80", dot: "bg-orange-500" },
                     REJECTED: { label: lead.status || "REJECTED", bg: "bg-rose-50/80", text: "text-rose-700", border: "border-rose-200/80", dot: "bg-rose-500" },
@@ -1948,14 +1988,19 @@ const setFilters = (newFilters: {
                             <Eye className="h-3.5 w-3.5 text-slate-500" />
                             <span>View</span>
                           </Button>
-                          {isBankChecker && ["IN_PROCESS", "SANCTIONED", "MANUAL_REVIEW"].includes(normStatus) && (
+                          {isBankChecker && ["IN_PROCESS", "SANCTIONED", "MANUAL_REVIEW", "READY_TO_DISBURSE"].includes(normStatus) && (
                             <Button
                               size="sm"
-                              className="h-8 px-3 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs gap-1.5 transition-all"
+                              className={cn(
+                                "h-8 px-3 text-xs font-semibold rounded-lg text-white shadow-xs gap-1.5 transition-all",
+                                normStatus === "READY_TO_DISBURSE"
+                                  ? "bg-emerald-600 hover:bg-emerald-700"
+                                  : "bg-indigo-600 hover:bg-indigo-700"
+                              )}
                               onClick={() => openCbsCheckModal(lead)}
                             >
                               <ShieldCheck className="h-3.5 w-3.5" />
-                              <span>Check CBS Status</span>
+                              <span>{normStatus === "READY_TO_DISBURSE" ? "Select Deviation & Disburse" : "Check CBS Status"}</span>
                             </Button>
                           )}
                           {isBankUser && lead.status === "NEW" && (
@@ -3443,21 +3488,26 @@ const setFilters = (newFilters: {
                       </Button>
                     )}
 
-                    {isBankUser && !["DISBURSED", "REJECTED", "CANCELLED"].includes(normStatus) && (
+                    {isBankUser && !["READY_TO_DISBURSE", "DISBURSED", "REJECTED", "CANCELLED"].includes(normStatus) && (
                       <Button size="sm" variant="outline" className="border-amber-300 text-amber-700 hover:bg-amber-50 text-xs font-semibold" onClick={() => setIsQueryModalOpen(true)}>
                         <HelpCircle className="h-3.5 w-3.5 mr-1 text-amber-600" />
                         Raise Query
                       </Button>
                     )}
 
-                    {isBankChecker && ["IN_PROCESS", "SANCTIONED", "MANUAL_REVIEW"].includes(normStatus) && (
+                    {isBankChecker && ["IN_PROCESS", "SANCTIONED", "MANUAL_REVIEW", "READY_TO_DISBURSE"].includes(normStatus) && (
                       <Button
                         size="sm"
-                        className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs shadow-xs"
+                        className={cn(
+                          "text-white font-semibold text-xs shadow-xs",
+                          normStatus === "READY_TO_DISBURSE"
+                            ? "bg-emerald-600 hover:bg-emerald-700"
+                            : "bg-indigo-600 hover:bg-indigo-700"
+                        )}
                         onClick={() => openCbsCheckModal(selectedLead)}
                       >
                         <ShieldCheck className="h-3.5 w-3.5 mr-1" />
-                        Check CBS Status
+                        {normStatus === "READY_TO_DISBURSE" ? "Select Deviation & Disburse" : "Check CBS Status"}
                       </Button>
                     )}
 
@@ -3471,7 +3521,7 @@ const setFilters = (newFilters: {
                       </Button>
                     )}
 
-                    {!["DISBURSED", "REJECTED", "CANCELLED"].includes(normStatus) && (
+                    {!["READY_TO_DISBURSE", "DISBURSED", "REJECTED", "CANCELLED"].includes(normStatus) && (
                       <Button size="sm" variant="outline" className="text-slate-700 border-slate-300 hover:bg-slate-100 text-xs font-medium" onClick={() => handleOpenEditModal(selectedLead)}>
                         <Edit3 className="h-3.5 w-3.5 mr-1 text-slate-500" />
                         Edit Lead
@@ -3568,11 +3618,11 @@ const setFilters = (newFilters: {
       <Modal
         open={isCbsCheckModalOpen}
         onClose={() => {
-          if (!checkingCbs && !confirmingCbs) {
+          if (!checkingCbs && !confirmingCbs && !loadingCbsModalData) {
             setIsCbsCheckModalOpen(false);
           }
         }}
-        title="Check CBS Lead Status"
+        title={getNormalizedStatus(selectedLead?.status) === "READY_TO_DISBURSE" ? "Select Deviation & Mark Disbursed" : "Check CBS Lead Status"}
         width="max-w-2xl"
       >
         <div className="space-y-4 text-sm">
@@ -3601,7 +3651,24 @@ const setFilters = (newFilters: {
             </div>
           </div>
 
-          {/* Step 1: Query CBS Form */}
+          {/* Step 1: Query CBS Form (disabled in READY_TO_DISBURSE) */}
+          {getNormalizedStatus(selectedLead?.status) === "READY_TO_DISBURSE" ? (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5 flex items-start gap-2.5 text-xs text-indigo-900">
+              <ShieldCheck className="h-4 w-4 text-indigo-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">CBS Disbursement Synced via Daily Cron</p>
+                <p className="text-indigo-800 mt-0.5">
+                  Re-calling CBS API is disabled for <strong>Ready to Disburse</strong> leads. Review the synced CBS details, select Deviations below, and click <strong>Confirm &amp; Mark Disbursed</strong>.
+                </p>
+                {loadingCbsModalData && (
+                  <p className="mt-2 inline-flex items-center gap-1.5 font-semibold text-indigo-700">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Loading synced CBS details...
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : (
           <form onSubmit={handleCbsStatusQuery} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -3645,25 +3712,26 @@ const setFilters = (newFilters: {
             </div>
 
             <div className="flex justify-end pt-1">
-              <Button
-                type="submit"
-                disabled={checkingCbs || confirmingCbs}
-                className="h-9 px-4 text-xs sm:text-sm font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs gap-2"
-              >
-                {checkingCbs ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Checking CBS Status...</span>
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="h-4 w-4" />
-                    <span>{activeCbsCheck ? "Re-check CBS Status" : "Fetch CBS Status"}</span>
-                  </>
-                )}
-              </Button>
-            </div>
-          </form>
+                <Button
+                  type="submit"
+                  disabled={checkingCbs || confirmingCbs}
+                  className="h-9 px-4 text-xs sm:text-sm font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs gap-2"
+                >
+                  {checkingCbs ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Checking CBS Status...</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="h-4 w-4" />
+                      <span>{activeCbsCheck ? "Re-check CBS Status" : "Fetch CBS Status"}</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </form>
+          )}
 
           {/* Step 2: Human-Readable Response & Deviation Selection */}
           {activeCbsCheck && (
@@ -4630,6 +4698,7 @@ function FilterBar({ onReset, onApply, filters, onChange, hasActiveFilters }: Fi
             <option value="IN_PROCESS">In Process</option>
             <option value="QUERY">Query Raised</option>
             <option value="SANCTIONED">Sanctioned</option>
+            <option value="READY_TO_DISBURSE">Ready to Disburse</option>
             <option value="DISBURSED">Disbursed</option>
             <option value="MANUAL_REVIEW">Manual Review</option>
             <option value="REJECTED">Rejected</option>
@@ -4740,11 +4809,11 @@ function LeadsTable({ leads, isLoading, onViewDetail, onEdit, onForwardToChecker
           </Button>
         );
       }
-      if (["IN_PROCESS", "SANCTIONED", "MANUAL_REVIEW"].includes(lead.status) && (currentUser?.role || (currentUser as any)?.role_name || "").toLowerCase().includes("checker")) {
+      if (["IN_PROCESS", "SANCTIONED", "MANUAL_REVIEW", "READY_TO_DISBURSE"].includes(lead.status) && (currentUser?.role || (currentUser as any)?.role_name || "").toLowerCase().includes("checker")) {
         actions.push(
-          <Button key="check-cbs" size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white" onClick={() => onCheckCbs(lead)}>
+          <Button key="check-cbs" size="sm" className={lead.status === "READY_TO_DISBURSE" ? "bg-emerald-600 hover:bg-emerald-700 text-white" : "bg-indigo-600 hover:bg-indigo-700 text-white"} onClick={() => onCheckCbs(lead)}>
             <ShieldCheck className="h-3.5 w-3.5 mr-1" />
-            Check CBS Status
+            {lead.status === "READY_TO_DISBURSE" ? "Select Deviation & Disburse" : "Check CBS Status"}
           </Button>
         );
       }
