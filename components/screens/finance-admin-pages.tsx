@@ -25,6 +25,7 @@ import {
   Check,
   RotateCcw,
   AlertTriangle,
+  Download,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -50,6 +51,7 @@ import {
 } from "@/components/ui/primitives";
 import { FieldConfig, RecordForm } from "@/components/ui/record-form";
 import { useMockStore } from "@/lib/store";
+import { authService } from "@/services/authService";
 import { useActivityLogs } from "@/hooks/useActivityLogs";
 import { useLaravelLogs } from "@/hooks/useLaravelLogs";
 import type { ActivityLog, LaravelLogEntry } from "@/types/activityLog";
@@ -1716,7 +1718,21 @@ export function RolesPage() {
 }
 
 export function AuditLogsPage() {
+  const { currentUser } = useMockStore();
   const [activeTab, setActiveTab] = useState<"api" | "laravel">("api");
+
+  const isSuperAdmin = useMemo(() => {
+    const roles = authService.getRoles().map((r) => String(r).toLowerCase().trim());
+    const curRole = String(currentUser?.role || "").toLowerCase().trim();
+    return (
+      roles.includes("super_admin") ||
+      roles.includes("super admin") ||
+      roles.includes("superadmin") ||
+      curRole === "super_admin" ||
+      curRole === "super admin" ||
+      curRole === "superadmin"
+    );
+  }, [currentUser?.role]);
 
   // ── API & Activity Logs state ───────────────────────────────────────────────
   const {
@@ -1749,7 +1765,9 @@ export function AuditLogsPage() {
     selectedLog: selectedLaravelLog,
     pagination: laravelPagination,
     loading: laravelLoading,
+    downloading: laravelDownloading,
     fetchLaravelLogs,
+    downloadLaravelLog,
     setSelectedLog: setSelectedLaravelLog,
   } = useLaravelLogs();
 
@@ -2452,14 +2470,35 @@ export function AuditLogsPage() {
               </div>
 
               {/* Quick Actions */}
-              <div className="flex items-end">
+              <div className="flex items-end gap-2">
+                {isSuperAdmin && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!laravelDate || laravelDownloading}
+                    onClick={() => downloadLaravelLog(laravelDate)}
+                    title={
+                      !laravelDate
+                        ? "Select a Log Date first to download its complete log file"
+                        : `Download entire laravel-${laravelDate}.log file`
+                    }
+                    className="h-8 flex-1 gap-1.5 text-xs bg-slate-900 hover:bg-slate-800 text-white disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {laravelDownloading ? "Downloading..." : "Download"}
+                  </Button>
+                )}
                 {(laravelSearch || laravelDate || laravelLevel) && (
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     onClick={resetLaravelFilters}
-                    className="h-8 w-full gap-1 text-xs text-slate-600 hover:text-slate-900"
+                    className={
+                      isSuperAdmin
+                        ? "h-8 gap-1 px-2.5 text-xs text-slate-600 hover:text-slate-900"
+                        : "h-8 w-full gap-1 text-xs text-slate-600 hover:text-slate-900"
+                    }
                   >
                     <RotateCcw className="h-3 w-3" />
                     Reset

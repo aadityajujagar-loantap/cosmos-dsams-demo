@@ -14,6 +14,7 @@ export function useLaravelLogs() {
     lastPage: number;
   }>({ page: 1, total: 0, lastPage: 1 });
   const [loading, setLoading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const { toast } = useToast();
 
   const fetchLaravelLogs = useCallback(
@@ -55,6 +56,46 @@ export function useLaravelLogs() {
     [toast]
   );
 
+  const downloadLaravelLog = useCallback(
+    async (date: string) => {
+      if (!date) {
+        toast({
+          title: "Select a Log Date",
+          description: "Please select a log date before downloading.",
+          variant: "warning",
+        });
+        return;
+      }
+
+      setDownloading(true);
+      try {
+        const { blob, fileName } = await adminApi.downloadLaravelLog(date);
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName || `laravel-${date}.log`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+        toast({
+          title: "Log Downloaded",
+          description: `Downloaded ${fileName || `laravel-${date}.log`}.`,
+          variant: "success",
+        });
+      } catch (err: any) {
+        toast({
+          title: "Download Failed",
+          description: err?.message || `Could not download log file for ${date}.`,
+          variant: "error",
+        });
+      } finally {
+        setDownloading(false);
+      }
+    },
+    [toast]
+  );
+
   return {
     logs,
     availableDates,
@@ -62,7 +103,9 @@ export function useLaravelLogs() {
     selectedLog,
     pagination,
     loading,
+    downloading,
     fetchLaravelLogs,
+    downloadLaravelLog,
     setSelectedLog,
   };
 }

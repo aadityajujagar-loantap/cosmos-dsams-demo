@@ -453,6 +453,15 @@ export const adminApi = {
     );
   },
 
+  /**
+   * Download the entire Laravel daily log file for the selected date (Super Admin only)
+   */
+  downloadLaravelLog: async (date: string): Promise<{ blob: Blob; fileName?: string }> => {
+    return requestBlob(`/admin/laravel-logs/download?date=${encodeURIComponent(date)}`, {
+      method: "GET",
+    });
+  },
+
   // â”€â”€ DSA Dropdowns â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   getStatesDropdown: async (): Promise<BackendResponse<StateOption[]>> => {
     return request<BackendResponse<StateOption[]>>("/states/dropdown", { method: "GET" });
