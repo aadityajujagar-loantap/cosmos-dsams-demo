@@ -81,7 +81,10 @@ export function FinanceDashboard({
           />
         )}
         {activeTab === "batches" && (
-          <CommissionBatchesView onInvoicesGenerated={() => setActiveTab("invoices")} />
+          <CommissionBatchesView
+            isDsaUser={isDsa}
+            onInvoicesGenerated={() => setActiveTab("invoices")}
+          />
         )}
         {activeTab === "cbs" && !isDsa && <CbsReconciliationView />}
         {activeTab === "tds-certificates" && <LowerTdsCertificatesView isDsaUser={isDsa} />}
