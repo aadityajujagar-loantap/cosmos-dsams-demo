@@ -7,6 +7,7 @@ import { authService } from "@/services/authService";
 import { CommissionPeriodsView } from "@/components/finance/CommissionPeriodsView";
 import { CommissionRunView } from "@/components/finance/CommissionRunView";
 import { CommissionBatchesView } from "@/components/finance/CommissionBatchesView";
+import { CommissionMakerBucketView } from "@/components/finance/CommissionMakerBucketView";
 import { InvoicesView } from "@/components/finance/InvoicesView";
 import { CbsReconciliationView } from "@/components/finance/CbsReconciliationView";
 import { LowerTdsCertificatesView } from "@/components/finance/LowerTdsCertificatesView";
@@ -16,7 +17,7 @@ import type { CommissionPeriod } from "@/types/finance";
 export function FinanceDashboard({
   initialTab = "invoices",
 }: {
-  initialTab?: "periods" | "run" | "batches" | "invoices" | "cbs" | "tds-certificates" | "quarterly-form16a";
+  initialTab?: "periods" | "run" | "batches" | "maker-bucket" | "invoices" | "cbs" | "tds-certificates" | "quarterly-form16a";
 }) {
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [selectedPeriodForRun, setSelectedPeriodForRun] = useState<CommissionPeriod | null>(null);
@@ -37,6 +38,7 @@ export function FinanceDashboard({
       ]
     : [
         { label: "Invoices & Payouts", value: "invoices" },
+        { label: "Maker Bucket", value: "maker-bucket" },
         { label: "Billing Periods", value: "periods" },
         { label: "Run Commission", value: "run" },
         { label: "Finalized Batches", value: "batches" },
@@ -83,6 +85,7 @@ export function FinanceDashboard({
         {activeTab === "batches" && (
           <CommissionBatchesView onInvoicesGenerated={() => setActiveTab("invoices")} />
         )}
+        {activeTab === "maker-bucket" && !isDsa && <CommissionMakerBucketView />}
         {activeTab === "cbs" && !isDsa && <CbsReconciliationView />}
         {activeTab === "tds-certificates" && <LowerTdsCertificatesView isDsaUser={isDsa} />}
         {activeTab === "quarterly-form16a" && <QuarterlyTdsCertificatesView isDsaUser={isDsa} />}

@@ -131,6 +131,38 @@ export interface CommissionLineItem {
   };
 }
 
+export type CommissionStatus =
+  | "COMPUTED"
+  | "PENDING_DSA_REVIEW"
+  | "DSA_APPROVED"
+  | "DSA_ZERO_PAYOUT_ACCEPTED"
+  | "DSA_QUERY_RAISED"
+  | "MAKER_REVIEWED"
+  | "CHECKER_APPROVED"
+  | "COMPLETED_ZERO_PAYOUT"
+  | "FINALIZED"
+  | "PAID"
+  | "REJECTED"
+  | "ON_HOLD";
+
+export interface CommissionWorkflowEvent {
+  id: number;
+  commission_id: number;
+  action: string;
+  from_status: string | null;
+  to_status: string;
+  actor_id?: number | null;
+  actor_role?: string | null;
+  remarks?: string | null;
+  metadata?: Record<string, unknown> | null;
+  created_at: string;
+  actor?: {
+    id: number;
+    name: string;
+    email?: string;
+  } | null;
+}
+
 export interface FinalizedCommission {
   id: number;
   commission_period_id: number;
@@ -142,12 +174,51 @@ export interface FinalizedCommission {
   total_disbursed_amount: number | string;
   total_commission_amount: number | string;
   total_tds_amount: number | string;
+  gst_applicable?: boolean;
+  gst_status?: string | null;
+  gst_charge_type?: string | null;
+  supply_type?: string | null;
+  cgst_rate?: number | string;
+  cgst_amount?: number | string;
+  sgst_rate?: number | string;
+  sgst_amount?: number | string;
+  igst_rate?: number | string;
+  igst_amount?: number | string;
+  total_gst_amount?: number | string;
+  reverse_charge_gst_amount?: number | string;
+  gst_adjustment_amount?: number | string;
   net_payable_amount: number | string;
   report_path?: string | null;
-  status: "COMPUTED" | "FINALIZED";
-  calculated_by: number;
+  status: CommissionStatus | string;
+  calculated_by: number | null;
   calculated_at: string;
+  dsa_notified_at?: string | null;
+  notification_status?: "PENDING" | "SENT" | "FAILED" | string;
+  dsa_action?: "APPROVED" | "QUERY_RAISED" | string | null;
+  dsa_action_at?: string | null;
+  dsa_remarks?: string | null;
+  maker_bucket_status?: "PENDING_REVIEW" | "IN_REVIEW" | "COMPLETED" | string | null;
+  maker_bucket_entered_at?: string | null;
+  items_count?: number;
   items?: CommissionLineItem[];
+  invoices?: DsaInvoice[];
+  workflow_events?: CommissionWorkflowEvent[];
+  dsa_profile?: {
+    id: number;
+    code?: string;
+    dsa_code?: string;
+    first_name?: string;
+    last_name?: string;
+    entity_name?: string;
+    contact_person?: string;
+    email?: string;
+    mobile?: string;
+  } | null;
+  dsa_action_user?: {
+    id: number;
+    name: string;
+    email?: string;
+  } | null;
   branch?: {
     branch_code: string;
     branch_name: string;
@@ -156,6 +227,17 @@ export interface FinalizedCommission {
     id: number;
     period_name: string;
     status: string;
+  };
+}
+
+export interface MakerBucketResponse {
+  items: FinalizedCommission[];
+  pagination: Pagination;
+  counts: {
+    total_pending: number;
+    dsa_approved_count: number;
+    dsa_zero_payout_accepted_count?: number;
+    dsa_query_raised_count: number;
   };
 }
 
@@ -210,6 +292,7 @@ export interface DsaInvoiceEvent {
 export interface DsaInvoice {
   id: number;
   invoice_no: string;
+  dsa_invoice_no?: string | null;
   commission_period_id: number;
   commission_id: number | null;
   dsa_id: number;
@@ -225,6 +308,9 @@ export interface DsaInvoice {
   is_rcm?: boolean;
   dsa_category?: string;
   status: DsaInvoiceStatus;
+  invoice_file_path?: string | null;
+  invoice_file_name?: string | null;
+  invoice_file_size?: number | null;
   payment_reference: string | null;
   payment_mode?: string | null;
   paid_at: string | null;

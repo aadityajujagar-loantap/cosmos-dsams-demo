@@ -10,6 +10,7 @@ import type {
   EligibleDisbursementsData,
   FinalizedCommission,
   LowerTdsCertificate,
+  MakerBucketResponse,
   PaginatedResponse,
   QuarterlyTdsCertificate,
 } from "@/types/finance";
@@ -70,6 +71,10 @@ export const financeApi = {
     period_id?: number;
     branch_id?: string;
     status?: string;
+    dsa_code?: string;
+    state?: string;
+    sub_region_code?: string;
+    search?: string;
     per_page?: number;
     page?: number;
   }): Promise<ApiResponse<PaginatedResponse<FinalizedCommission>>> {
@@ -77,6 +82,10 @@ export const financeApi = {
     if (params?.period_id) qs.append("period_id", String(params.period_id));
     if (params?.branch_id) qs.append("branch_id", params.branch_id);
     if (params?.status) qs.append("status", params.status);
+    if (params?.dsa_code) qs.append("dsa_code", params.dsa_code);
+    if (params?.state) qs.append("state", params.state);
+    if (params?.sub_region_code) qs.append("sub_region_code", params.sub_region_code);
+    if (params?.search) qs.append("search", params.search);
     if (params?.per_page) qs.append("per_page", String(params.per_page));
     if (params?.page) qs.append("page", String(params.page));
     const endpoint = `v1/commissions-list${qs.toString() ? `?${qs.toString()}` : ""}`;
@@ -85,6 +94,33 @@ export const financeApi = {
 
   async getCommissionDetails(id: number): Promise<ApiResponse<FinalizedCommission>> {
     return request<ApiResponse<FinalizedCommission>>(`v1/commissions-details/${id}`);
+  },
+
+  async getMakerBucketCommissions(params?: {
+    status?: string;
+    period_id?: number;
+    dsa_code?: string;
+    state?: string;
+    sub_region_code?: string;
+    search?: string;
+    per_page?: number;
+    page?: number;
+  }): Promise<ApiResponse<MakerBucketResponse>> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.append("status", params.status);
+    if (params?.period_id) qs.append("period_id", String(params.period_id));
+    if (params?.dsa_code) qs.append("dsa_code", params.dsa_code);
+    if (params?.state) qs.append("state", params.state);
+    if (params?.sub_region_code) qs.append("sub_region_code", params.sub_region_code);
+    if (params?.search) qs.append("search", params.search);
+    if (params?.per_page) qs.append("per_page", String(params.per_page));
+    if (params?.page) qs.append("page", String(params.page));
+    const endpoint = `v1/commissions/maker-bucket${qs.toString() ? `?${qs.toString()}` : ""}`;
+    return request<ApiResponse<MakerBucketResponse>>(endpoint);
+  },
+
+  async downloadDsaInvoiceFile(id: number): Promise<{ blob: Blob; fileName?: string }> {
+    return requestBlob(`v1/dsa-invoices/${id}/file`, { method: "GET" });
   },
 
   // ── DSA Invoices ───────────────────────────────────────────────────────────────

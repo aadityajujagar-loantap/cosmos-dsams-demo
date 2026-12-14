@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Download, Eye, RefreshCw, Send } from "lucide-react";
+import { Download, Eye, FileText, RefreshCw, Send } from "lucide-react";
 import { financeApi } from "@/apis/finance";
-import type { FinalizedCommission } from "@/types/finance";
-import { Button, Card, CardContent, CardHeader, Drawer, StatusBadge } from "@/components/ui/primitives";
+import type { DsaInvoice, FinalizedCommission } from "@/types/finance";
+import { Badge, Button, Card, CardContent, CardHeader, Drawer, StatusBadge } from "@/components/ui/primitives";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
 export function CommissionBatchesView({
@@ -96,16 +96,16 @@ export function CommissionBatchesView({
         <CardContent className="p-0">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm text-slate-600">
-              <thead className="bg-slate-50 border-b text-xs font-semibold uppercase text-slate-700">
+              <thead className="bg-slate-50 border-b border-slate-200 text-xs font-semibold uppercase tracking-wide text-slate-700">
                 <tr>
-                  <th className="py-3 px-4">Batch ID</th>
-                  <th className="py-3 px-4">Branch</th>
-                  <th className="py-3 px-4 text-right">Disbursed Total</th>
-                  <th className="py-3 px-4 text-right">Gross Commission</th>
-                  <th className="py-3 px-4 text-right">State TDS</th>
-                  <th className="py-3 px-4 text-right">Net Payable</th>
-                  <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Batch ID</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Branch</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Disbursed Total</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Gross Commission</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">State TDS</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Net Payable</th>
+                  <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -118,20 +118,56 @@ export function CommissionBatchesView({
                     <tr key={c.id} className="hover:bg-slate-50/70">
                       <td className="py-3 px-4 font-mono font-bold text-slate-900">#{c.id}</td>
                       <td className="py-3 px-4 font-mono text-xs">{c.branch_id}</td>
-                      <td className="py-3 px-4 text-right">{formatCurrency(Number(c.total_disbursed_amount))}</td>
-                      <td className="py-3 px-4 text-right font-semibold text-emerald-600">{formatCurrency(Number(c.total_commission_amount))}</td>
-                      <td className="py-3 px-4 text-right text-rose-600">-{formatCurrency(Number(c.total_tds_amount))}</td>
-                      <td className="py-3 px-4 text-right font-bold text-blue-700">{formatCurrency(Number(c.net_payable_amount))}</td>
-                      <td className="py-3 px-4 text-center">
-                        <StatusBadge status={c.status === "COMPUTED" ? "In Review" : "Approved"} />
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">{formatCurrency(Number(c.total_disbursed_amount))}</td>
+                      <td className="py-3.5 px-4 text-right font-semibold text-emerald-600 whitespace-nowrap tabular-nums">{formatCurrency(Number(c.total_commission_amount))}</td>
+                      <td className="py-3.5 px-4 text-right text-rose-600 whitespace-nowrap tabular-nums">{`-${formatCurrency(Number(c.total_tds_amount))}`}</td>
+                      <td className="py-3.5 px-4 text-right font-bold text-blue-700 whitespace-nowrap tabular-nums">{formatCurrency(Number(c.net_payable_amount))}</td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        {c.status === "COMPUTED" ? (
+                          <Badge tone="slate">Computed</Badge>
+                        ) : c.status === "PENDING_DSA_REVIEW" ? (
+                          <Badge tone="amber">Pending DSA Review</Badge>
+                        ) : c.status === "DSA_APPROVED" ? (
+                          <Badge tone="green">DSA Approved</Badge>
+                        ) : c.status === "DSA_ZERO_PAYOUT_ACCEPTED" ? (
+                          <Badge tone="blue">Zero Payout Accepted</Badge>
+                        ) : c.status === "DSA_QUERY_RAISED" ? (
+                          <Badge tone="rose">Query Raised</Badge>
+                        ) : c.status === "COMPLETED_ZERO_PAYOUT" ? (
+                          <Badge tone="green">Closed (Zero Payout)</Badge>
+                        ) : (
+                          <StatusBadge status={c.status} />
+                        )}
                       </td>
-                      <td className="py-3 px-4 text-right space-x-2">
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex flex-nowrap items-center justify-end gap-1.5">
                         <Button size="sm" variant="ghost" onClick={() => openDetails(c.id)}>
                           <Eye className="h-4 w-4" /> View Details
                         </Button>
                         {c.report_path && (
                           <Button size="sm" variant="outline" onClick={() => handleDownloadReport(c)}>
                             <Download className="h-3.5 w-3.5" /> XLSX
+                          </Button>
+                        )}
+                        {c.invoices?.find((inv) => Boolean(inv.invoice_file_path)) && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={async () => {
+                              const inv = c.invoices?.find((i) => Boolean(i.invoice_file_path)) as DsaInvoice | undefined;
+                              if (!inv) return;
+                              const { blob, fileName } = await financeApi.downloadDsaInvoiceFile(inv.id);
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement("a");
+                              a.href = url;
+                              a.download = fileName || inv.invoice_file_name || `invoice_${inv.invoice_no}.pdf`;
+                              document.body.appendChild(a);
+                              a.click();
+                              a.remove();
+                              URL.revokeObjectURL(url);
+                            }}
+                          >
+                            <FileText className="h-3.5 w-3.5" /> Invoice
                           </Button>
                         )}
                         <Button
@@ -141,6 +177,7 @@ export function CommissionBatchesView({
                         >
                           <Send className="h-3.5 w-3.5" /> Generate Invoices
                         </Button>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -160,43 +197,43 @@ export function CommissionBatchesView({
       >
         {selectedBatch && (
           <div className="space-y-4 text-sm">
-            <div className="grid grid-cols-2 gap-2 p-3 bg-slate-50 rounded border text-xs">
+            <div className="grid grid-cols-2 gap-3 p-3.5 bg-slate-50 rounded-lg border border-slate-200 text-xs">
               <div><span className="text-slate-500">Branch:</span> <strong>{selectedBatch.branch_id}</strong></div>
               <div><span className="text-slate-500">Period ID:</span> <strong>{selectedBatch.commission_period_id}</strong></div>
-              <div><span className="text-slate-500">Gross:</span> <strong className="text-emerald-700">{formatCurrency(Number(selectedBatch.total_commission_amount))}</strong></div>
-              <div><span className="text-slate-500">Net Payable:</span> <strong className="text-blue-700">{formatCurrency(Number(selectedBatch.net_payable_amount))}</strong></div>
+              <div><span className="text-slate-500">Gross:</span> <strong className="text-emerald-700 tabular-nums">{formatCurrency(Number(selectedBatch.total_commission_amount))}</strong></div>
+              <div><span className="text-slate-500">Net Payable:</span> <strong className="text-blue-700 tabular-nums">{formatCurrency(Number(selectedBatch.net_payable_amount))}</strong></div>
             </div>
 
             <h4 className="font-semibold text-slate-900 pt-2">Commission Line Items ({selectedBatch.items?.length || 0})</h4>
-            <div className="border rounded overflow-x-auto max-h-96">
+            <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-96">
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-100 font-semibold uppercase text-slate-700 sticky top-0">
+                <thead className="bg-slate-50 border-b border-slate-200 font-semibold uppercase text-slate-700 sticky top-0">
                   <tr>
-                    <th className="p-2">DSA</th>
-                    <th className="p-2">Customer / A/C</th>
-                    <th className="p-2 text-right">Disbursed</th>
-                    <th className="p-2 text-right">Commission</th>
-                    <th className="p-2 text-right">TDS</th>
-                    <th className="p-2 text-right">Net</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">DSA</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Customer / A/C</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">Disbursed</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">Commission</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">TDS</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">Net</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {selectedBatch.items?.map((it) => (
                     <tr key={it.id}>
-                      <td className="p-2 font-mono text-xs">{it.dsa_code}</td>
-                      <td className="p-2">
-                        {it.customer_name || it.lead?.CustName || "Customer"}
-                        <div className="font-mono text-slate-400">{it.loan_account_no}</div>
+                      <td className="py-2.5 px-3 font-mono text-xs whitespace-nowrap">{it.dsa_code}</td>
+                      <td className="py-2.5 px-3">
+                        <div className="whitespace-nowrap">{it.customer_name || it.lead?.CustName || "Customer"}</div>
+                        <div className="font-mono text-slate-400 whitespace-nowrap">{it.loan_account_no}</div>
                       </td>
-                      <td className="p-2 text-right font-medium">{formatCurrency(Number(it.disbursed_amount))}</td>
-                      <td className="p-2 text-right text-emerald-700">{formatCurrency(Number(it.gross_commission))}</td>
-                      <td className="p-2 text-right text-rose-600">
-                        -{formatCurrency(Number(it.tds_amount))}
+                      <td className="py-2.5 px-3 text-right font-medium whitespace-nowrap tabular-nums">{formatCurrency(Number(it.disbursed_amount))}</td>
+                      <td className="py-2.5 px-3 text-right text-emerald-700 whitespace-nowrap tabular-nums">{formatCurrency(Number(it.gross_commission))}</td>
+                      <td className="py-2.5 px-3 text-right text-rose-600 whitespace-nowrap tabular-nums">
+                        <div>{`-${formatCurrency(Number(it.tds_amount))}`}</div>
                         {it.tds_rate !== undefined && (
                           <div className="text-[10px] text-slate-400">{Number(it.tds_rate).toFixed(2)}%</div>
                         )}
                       </td>
-                      <td className="p-2 text-right font-bold text-slate-900">{formatCurrency(Number(it.net_commission))}</td>
+                      <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">{formatCurrency(Number(it.net_commission))}</td>
                     </tr>
                   ))}
                 </tbody>
