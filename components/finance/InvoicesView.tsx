@@ -29,6 +29,18 @@ export function InvoicesView({
   const [search, setSearch] = useState("");
   const [selectedInvoice, setSelectedInvoice] = useState<DsaInvoice | null>(null);
 
+  const openInvoiceDetails = async (inv: DsaInvoice) => {
+    setSelectedInvoice(inv);
+    try {
+      const res = await financeApi.getDsaInvoiceDetails(inv.id);
+      if (res.data) {
+        setSelectedInvoice(res.data);
+      }
+    } catch (err: unknown) {
+      console.error(err);
+    }
+  };
+
   const loadInvoices = async () => {
     setLoading(true);
     try {
@@ -146,7 +158,7 @@ export function InvoicesView({
                         />
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <Button size="sm" variant="ghost" onClick={() => setSelectedInvoice(inv)}>
+                        <Button size="sm" variant="ghost" onClick={() => openInvoiceDetails(inv)}>
                           <Eye className="h-4 w-4" /> View
                         </Button>
                       </td>
@@ -162,7 +174,12 @@ export function InvoicesView({
       <InvoiceDetailDrawer
         invoice={selectedInvoice}
         onClose={() => setSelectedInvoice(null)}
-        onUpdated={loadInvoices}
+        onUpdated={async () => {
+          await loadInvoices();
+          if (selectedInvoice) {
+            await openInvoiceDetails(selectedInvoice);
+          }
+        }}
         isDsaUser={isDsaUser}
       />
     </div>
