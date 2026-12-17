@@ -137,6 +137,7 @@ export type CommissionStatus =
   | "DSA_APPROVED"
   | "DSA_ZERO_PAYOUT_ACCEPTED"
   | "DSA_QUERY_RAISED"
+  | "RETURNED_TO_DSA"
   | "MAKER_REVIEWED"
   | "CHECKER_APPROVED"
   | "COMPLETED_ZERO_PAYOUT"
@@ -197,8 +198,11 @@ export interface FinalizedCommission {
   dsa_action?: "APPROVED" | "QUERY_RAISED" | string | null;
   dsa_action_at?: string | null;
   dsa_remarks?: string | null;
-  maker_bucket_status?: "PENDING_REVIEW" | "IN_REVIEW" | "COMPLETED" | string | null;
+  maker_bucket_status?: "PENDING_REVIEW" | "IN_REVIEW" | "FORWARDED_TO_CHECKER" | "RETURNED_TO_DSA" | "COMPLETED" | string | null;
   maker_bucket_entered_at?: string | null;
+  maker_reviewed_at?: string | null;
+  maker_remarks?: string | null;
+  latest_return_event_id?: number | null;
   items_count?: number;
   items?: CommissionLineItem[];
   invoices?: DsaInvoice[];
@@ -213,6 +217,11 @@ export interface FinalizedCommission {
     contact_person?: string;
     email?: string;
     mobile?: string;
+    pan_masked?: string | null;
+    gst?: string | null;
+    gst_applicable?: boolean;
+    dsa_type?: string | null;
+    constitution?: string | null;
   } | null;
   dsa_action_user?: {
     id: number;
@@ -227,6 +236,8 @@ export interface FinalizedCommission {
     id: number;
     period_name: string;
     status: string;
+    start_date?: string;
+    end_date?: string;
   };
 }
 
@@ -311,6 +322,14 @@ export interface DsaInvoice {
   invoice_file_path?: string | null;
   invoice_file_name?: string | null;
   invoice_file_size?: number | null;
+  has_invoice_file?: boolean;
+  submitted_by?: number | null;
+  submitted_at?: string | null;
+  submitted_by_user?: {
+    id: number;
+    name: string;
+    email?: string;
+  } | null;
   payment_reference: string | null;
   payment_mode?: string | null;
   paid_at: string | null;

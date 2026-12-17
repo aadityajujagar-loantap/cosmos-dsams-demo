@@ -57,11 +57,11 @@ export function FinanceDashboard({
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
             {isDsa ? "Commission & Invoicing Portal" : "Commission, Invoicing & CBS Reconciliation"}
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            {isDsa
-              ? "View commission earnings, track invoice approvals, and manage tax details."
-              : "End-to-end loan disbursement matching, slab commission calculation, and payout settlement."}
-          </p>
+          {!isDsa && (
+            <p className="text-sm text-slate-500 mt-1">
+              End-to-end loan disbursement matching, slab commission calculation, and payout settlement.
+            </p>
+          )}
         </div>
       </div>
 
