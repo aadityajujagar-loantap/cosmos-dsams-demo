@@ -135,6 +135,7 @@ export type CommissionStatus =
   | "COMPUTED"
   | "PENDING_DSA_REVIEW"
   | "DSA_APPROVED"
+  | "RETURNED_TO_DSA"
   | "DSA_ZERO_PAYOUT_ACCEPTED"
   | "DSA_QUERY_RAISED"
   | "MAKER_REVIEWED"
@@ -144,6 +145,17 @@ export type CommissionStatus =
   | "PAID"
   | "REJECTED"
   | "ON_HOLD";
+
+export interface MakerVerificationChecklist {
+  dsa_details_verified: boolean;
+  commission_period_state_verified: boolean;
+  invoice_details_verified: boolean;
+  commission_amount_verified: boolean;
+  gst_details_verified: boolean;
+  tds_amount_verified: boolean;
+  net_payable_verified: boolean;
+  invoice_document_verified: boolean;
+}
 
 export interface CommissionWorkflowEvent {
   id: number;
@@ -197,8 +209,26 @@ export interface FinalizedCommission {
   dsa_action?: "APPROVED" | "QUERY_RAISED" | string | null;
   dsa_action_at?: string | null;
   dsa_remarks?: string | null;
-  maker_bucket_status?: "PENDING_REVIEW" | "IN_REVIEW" | "COMPLETED" | string | null;
+  maker_bucket_status?:
+    | "PENDING_REVIEW"
+    | "IN_REVIEW"
+    | "FORWARDED_TO_CHECKER"
+    | "RETURNED_TO_DSA"
+    | "COMPLETED"
+    | string
+    | null;
   maker_bucket_entered_at?: string | null;
+  maker_verification_checklist?: MakerVerificationChecklist | null;
+  maker_reviewed_by?: number | null;
+  maker_reviewed_at?: string | null;
+  maker_remarks?: string | null;
+  return_notification_status?: "PENDING" | "SENT" | "FAILED" | string | null;
+  return_notification_error?: string | null;
+  return_notified_at?: string | null;
+  can_maker_act?: boolean;
+  latest_submission_event_id?: number | null;
+  latest_return_event_id?: number | null;
+  has_incomplete_invoice_metadata?: boolean;
   items_count?: number;
   items?: CommissionLineItem[];
   invoices?: DsaInvoice[];
@@ -213,8 +243,18 @@ export interface FinalizedCommission {
     contact_person?: string;
     email?: string;
     mobile?: string;
+    pan_masked?: string | null;
+    gst?: string | null;
+    gst_applicable?: boolean;
+    dsa_type?: string | null;
+    constitution?: string | null;
   } | null;
   dsa_action_user?: {
+    id: number;
+    name: string;
+    email?: string;
+  } | null;
+  maker_reviewed_user?: {
     id: number;
     name: string;
     email?: string;
@@ -222,6 +262,12 @@ export interface FinalizedCommission {
   branch?: {
     branch_code: string;
     branch_name: string;
+    region_code?: string | null;
+    sub_region_code?: string | null;
+    region?: {
+      region_code: string;
+      region_name: string;
+    } | null;
   };
   period?: {
     id: number;
@@ -238,6 +284,8 @@ export interface MakerBucketResponse {
     dsa_approved_count: number;
     dsa_zero_payout_accepted_count?: number;
     dsa_query_raised_count: number;
+    forwarded_to_checker_count?: number;
+    returned_to_dsa_count?: number;
   };
 }
 
@@ -311,10 +359,19 @@ export interface DsaInvoice {
   invoice_file_path?: string | null;
   invoice_file_name?: string | null;
   invoice_file_size?: number | null;
+  has_invoice_file?: boolean;
+  submitted_by?: number | null;
+  submitted_at?: string | null;
+  submitted_by_user?: {
+    id: number;
+    name: string;
+    email?: string;
+  } | null;
   payment_reference: string | null;
   payment_mode?: string | null;
   paid_at: string | null;
   items_count?: number;
+  commission?: FinalizedCommission | null;
   dsa_profile?: DsaProfile | null;
   items?: DsaInvoiceItem[];
   events?: DsaInvoiceEvent[];

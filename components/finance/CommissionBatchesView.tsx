@@ -129,6 +129,10 @@ export function CommissionBatchesView({
                           <Badge tone="amber">Pending DSA Review</Badge>
                         ) : c.status === "DSA_APPROVED" ? (
                           <Badge tone="green">DSA Approved</Badge>
+                        ) : c.status === "RETURNED_TO_DSA" ? (
+                          <Badge tone="amber">Returned to DSA</Badge>
+                        ) : c.status === "MAKER_REVIEWED" ? (
+                          <Badge tone="blue">Maker Reviewed</Badge>
                         ) : c.status === "DSA_ZERO_PAYOUT_ACCEPTED" ? (
                           <Badge tone="blue">Zero Payout Accepted</Badge>
                         ) : c.status === "DSA_QUERY_RAISED" ? (

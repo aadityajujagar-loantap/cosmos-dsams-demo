@@ -37,39 +37,54 @@ export function InvoiceProfileBankHeader({ invoice }: { invoice: DsaInvoice }) {
 }
 
 export function InvoiceTaxSummary({ invoice }: { invoice: DsaInvoice }) {
-  const cgst = invoice.cgst_amount || Number(invoice.gst_amount) / 2;
-  const sgst = invoice.sgst_amount || Number(invoice.gst_amount) / 2;
+  const c = invoice.commission;
+  const chargeType = c?.gst_charge_type;
+  const isRcm = chargeType ? chargeType === "RCM" : Boolean(invoice.is_rcm);
+  const isGstNotApplicable = chargeType === "NOT_APPLICABLE" || chargeType === "NOT_CALCULATED";
+  const grossAmount = Number(c?.total_commission_amount ?? invoice.gross_amount ?? 0);
+  const tdsAmount = Number(c?.total_tds_amount ?? invoice.tds_amount ?? 0);
+  const gstAmount = Number(c?.total_gst_amount ?? invoice.gst_amount ?? 0);
+  const cgst = Number(c?.cgst_amount ?? invoice.cgst_amount ?? gstAmount / 2);
+  const sgst = Number(c?.sgst_amount ?? invoice.sgst_amount ?? gstAmount / 2);
+  const igst = Number(c?.igst_amount ?? 0);
+  const netPayable = Number(c?.net_payable_amount ?? invoice.net_payable_amount ?? 0);
 
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-2 p-3 bg-slate-900 text-white rounded-lg text-xs">
+      <div className="grid grid-cols-2 gap-3 p-3.5 bg-slate-900 text-white rounded-lg text-xs">
         <div>
           <span className="text-slate-400">Gross Commission:</span>
-          <p className="text-sm font-bold text-emerald-400">{formatCurrency(Number(invoice.gross_amount))}</p>
+          <p className="text-sm font-bold text-emerald-400 mt-0.5 tabular-nums">{formatCurrency(grossAmount)}</p>
         </div>
         <div>
-          <span className="text-slate-400">TDS (2% Sec 194H):</span>
-          <p className="text-sm font-bold text-rose-400">-{formatCurrency(Number(invoice.tds_amount))}</p>
+          <span className="text-slate-400">TDS Deducted:</span>
+          <p className="text-sm font-bold text-rose-400 mt-0.5 tabular-nums">-{formatCurrency(tdsAmount)}</p>
         </div>
         <div>
-          <span className="text-slate-400">GST (18%):</span>
-          <p className="text-sm font-bold text-sky-400">
-            {invoice.is_rcm ? "(RCM) " : "+"}
-            {formatCurrency(Number(invoice.gst_amount))}
-          </p>
-          <span className="text-[10px] text-slate-400">
-            CGST 9%: {formatCurrency(Number(cgst))} | SGST 9%: {formatCurrency(Number(sgst))}
+          <span className="text-slate-400">
+            GST {isGstNotApplicable ? "(N/A)" : isRcm ? "(RCM)" : chargeType ? `(${chargeType})` : "(18%)"}:
           </span>
+          <p className="text-sm font-bold text-sky-400 mt-0.5 tabular-nums">
+            {isRcm ? "(RCM) " : "+"}
+            {formatCurrency(gstAmount)}
+          </p>
+          {!isGstNotApplicable && (
+            <span className="text-[10px] text-slate-400">
+              {igst > 0
+                ? `IGST: ${formatCurrency(igst)}`
+                : `CGST: ${formatCurrency(cgst)} | SGST: ${formatCurrency(sgst)}`}
+            </span>
+          )}
         </div>
         <div>
           <span className="text-slate-400">Net Payable:</span>
-          <p className="text-sm font-bold text-amber-300">{formatCurrency(Number(invoice.net_payable_amount))}</p>
+          <p className="text-sm font-bold text-amber-300 mt-0.5 tabular-nums">{formatCurrency(netPayable)}</p>
         </div>
       </div>
 
-      {invoice.is_rcm && Number(invoice.gst_amount) > 0 && (
-        <div className="p-2 bg-purple-50 border border-purple-200 rounded text-[11px] text-purple-900">
-          <strong>FSD 4.5 RCM Basis:</strong> Non-Company DSA. 18% GST is settled directly with Govt by Cosmos Bank under RCM. Net payout is Gross less 2% TDS.
+      {isRcm && gstAmount > 0 && (
+        <div className="p-2.5 bg-purple-50 border border-purple-200 rounded text-[11px] text-purple-900">
+          <strong>RCM Basis:</strong> GST is settled directly with Govt by Cosmos Bank under Reverse Charge Mechanism.
         </div>
       )}
 
@@ -83,10 +98,27 @@ export function InvoiceTaxSummary({ invoice }: { invoice: DsaInvoice }) {
 }
 
 export function InvoiceLoansTable({ invoice }: { invoice: DsaInvoice }) {
+  const rows =
+    invoice.items && invoice.items.length > 0
+      ? invoice.items.map((it) => ({
+          id: it.id,
+          loanAccountNo: it.loan_account_no,
+          customerName: it.lead?.CustName || "Customer",
+          disbursedAmount: it.disbursed_amount,
+          grossCommission: it.gross_commission,
+        }))
+      : (invoice.commission?.items || []).map((it) => ({
+          id: it.id,
+          loanAccountNo: it.loan_account_no,
+          customerName: it.customer_name || it.lead?.CustName || "Customer",
+          disbursedAmount: it.disbursed_amount,
+          grossCommission: it.gross_commission,
+        }));
+
   return (
     <div className="space-y-1">
       <h4 className="font-semibold text-slate-900 text-xs uppercase tracking-wide">
-        Disbursed Loans ({invoice.items?.length || 0})
+        Disbursed Loans ({rows.length})
       </h4>
       <div className="border rounded max-h-40 overflow-y-auto">
         <table className="w-full text-xs text-left">
@@ -98,18 +130,26 @@ export function InvoiceLoansTable({ invoice }: { invoice: DsaInvoice }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {invoice.items?.map((it) => (
-              <tr key={it.id}>
-                <td className="p-2 font-mono">
-                  <div>{it.loan_account_no || "A/C Pending"}</div>
-                  <div className="text-slate-500 font-sans">{it.lead?.CustName || "Customer"}</div>
-                </td>
-                <td className="p-2 text-right">{formatCurrency(Number(it.disbursed_amount))}</td>
-                <td className="p-2 text-right font-bold text-emerald-700">
-                  {formatCurrency(Number(it.gross_commission))}
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={3} className="p-3 text-center text-slate-400">
+                  No disbursed loan items linked.
                 </td>
               </tr>
-            ))}
+            ) : (
+              rows.map((it) => (
+                <tr key={it.id}>
+                  <td className="p-2 font-mono">
+                    <div>{it.loanAccountNo || "A/C Pending"}</div>
+                    <div className="text-slate-500 font-sans">{it.customerName}</div>
+                  </td>
+                  <td className="p-2 text-right tabular-nums">{formatCurrency(Number(it.disbursedAmount))}</td>
+                  <td className="p-2 text-right font-bold text-emerald-700 tabular-nums">
+                    {formatCurrency(Number(it.grossCommission))}
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

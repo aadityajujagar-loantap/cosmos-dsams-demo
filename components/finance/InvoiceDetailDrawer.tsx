@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
-import { CheckCircle, XCircle, CreditCard, MessageSquare, Send } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { CheckCircle, XCircle, CreditCard, MessageSquare, Send, Download, ExternalLink, ArrowRight } from "lucide-react";
 import { financeApi } from "@/apis/finance";
 import type { DsaInvoice } from "@/types/finance";
-import { Button, Drawer, StatusBadge } from "@/components/ui/primitives";
+import { Badge, Button, Drawer, StatusBadge } from "@/components/ui/primitives";
 import { InvoicePayoutModal, InvoiceNoteModal } from "@/components/finance/InvoiceActionModals";
 import {
   InvoiceProfileBankHeader,
@@ -25,11 +26,63 @@ export function InvoiceDetailDrawer({
   onUpdated?: () => void;
   isDsaUser?: boolean;
 }) {
+  const router = useRouter();
   const [payModalOpen, setPayModalOpen] = useState(false);
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
 
   if (!invoice) return null;
+
+  const hasUploadedFile = Boolean(invoice.has_invoice_file || invoice.invoice_file_path);
+  const commissionStatus = invoice.commission?.status ? String(invoice.commission.status) : null;
+  const isUnderCommissionReview = Boolean(
+    invoice.commission_id &&
+      (!commissionStatus ||
+        [
+          "COMPUTED",
+          "PENDING_DSA_REVIEW",
+          "DSA_APPROVED",
+          "RETURNED_TO_DSA",
+          "MAKER_REVIEWED",
+          "DSA_QUERY_RAISED",
+        ].includes(commissionStatus)),
+  );
+
+  const handleViewUploadedFile = async () => {
+    try {
+      const { blob } = await financeApi.viewDsaInvoiceFile(invoice.id);
+      const url = URL.createObjectURL(blob);
+      const win = window.open(url, "_blank", "noopener,noreferrer");
+      if (!win) {
+        const a = document.createElement("a");
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Failed to view uploaded invoice.");
+    }
+  };
+
+  const handleDownloadUploadedFile = async () => {
+    try {
+      const { blob, fileName } = await financeApi.downloadDsaInvoiceFile(invoice.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName || invoice.invoice_file_name || `invoice_${invoice.invoice_no}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Failed to download uploaded invoice.");
+    }
+  };
 
   const handleStatusUpdate = async (
     status: "SUBMITTED" | "RECOMMENDED" | "APPROVED" | "REJECTED" | "PAID",
@@ -92,6 +145,71 @@ export function InvoiceDetailDrawer({
           {/* DSA Profile & Bank info with BAV Badge (FSD 4.9) */}
           <InvoiceProfileBankHeader invoice={invoice} />
 
+          {/* Uploaded DSA Invoice Document */}
+          {(hasUploadedFile || invoice.dsa_invoice_no || invoice.submitted_at) && (
+            <div className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <span className="font-semibold text-slate-900">Uploaded Tax Invoice</span>
+                {hasUploadedFile && (
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="outline" onClick={handleViewUploadedFile}>
+                      <ExternalLink className="h-3.5 w-3.5" /> View Invoice
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={handleDownloadUploadedFile}>
+                      <Download className="h-3.5 w-3.5" /> Download
+                    </Button>
+                  </div>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+                <div>
+                  <span className="text-slate-500 block">DSA Invoice No.</span>
+                  <span className="font-semibold text-slate-900">{invoice.dsa_invoice_no || "Missing"}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">DSA Invoice Date</span>
+                  <span className="font-medium text-slate-900">
+                    {invoice.invoice_date ? formatDate(invoice.invoice_date) : "Missing"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">File Name</span>
+                  <span className="font-medium text-slate-800 truncate block">{invoice.invoice_file_name || "—"}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Submitted By / At</span>
+                  <span className="text-slate-800">
+                    {invoice.submitted_by_user?.name || "—"}
+                    {invoice.submitted_at ? ` · ${formatDate(invoice.submitted_at)}` : ""}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Commission Review Banner for Maker */}
+          {!isDsaUser && isUnderCommissionReview && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-blue-900">Governed by Maker-Checker Commission Review</span>
+                {commissionStatus && <Badge tone="blue">{commissionStatus.replace(/_/g, " ")}</Badge>}
+              </div>
+              <p className="text-blue-800">
+                Verification, Return to DSA, and Forwarding to Checker are performed from the Commission Maker Bucket.
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  onClose();
+                  router.push("/finance/commissions?tab=maker-bucket");
+                }}
+              >
+                Open in Maker Bucket <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          )}
+
           {/* Financial Totals with CGST/SGST & RCM logic (FSD 4.5 & 4.6) */}
           <InvoiceTaxSummary invoice={invoice} />
 
@@ -115,7 +233,7 @@ export function InvoiceDetailDrawer({
                 <Send className="h-3.5 w-3.5" /> Submit to Bank
               </Button>
             )}
-            {!isDsaUser && invoice.status === "SUBMITTED" && (
+            {!isDsaUser && !isUnderCommissionReview && invoice.status === "SUBMITTED" && (
               <>
                 <Button
                   size="sm"

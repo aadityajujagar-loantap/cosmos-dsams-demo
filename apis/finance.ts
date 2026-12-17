@@ -11,6 +11,7 @@ import type {
   FinalizedCommission,
   LowerTdsCertificate,
   MakerBucketResponse,
+  MakerVerificationChecklist,
   PaginatedResponse,
   QuarterlyTdsCertificate,
 } from "@/types/finance";
@@ -121,6 +122,56 @@ export const financeApi = {
 
   async downloadDsaInvoiceFile(id: number): Promise<{ blob: Blob; fileName?: string }> {
     return requestBlob(`v1/dsa-invoices/${id}/file`, { method: "GET" });
+  },
+
+  async viewDsaInvoiceFile(id: number): Promise<{ blob: Blob; fileName?: string }> {
+    return requestBlob(`v1/dsa-invoices/${id}/file?inline=1`, { method: "GET" });
+  },
+
+  async makerForwardToChecker(
+    id: number,
+    data: {
+      verification_checklist: MakerVerificationChecklist;
+      remarks: string;
+      expected_invoice_id: number;
+      expected_submitted_at: string | null;
+      expected_submission_event_id: number;
+    },
+  ): Promise<ApiResponse<FinalizedCommission>> {
+    return request<ApiResponse<FinalizedCommission>>(`v1/commissions/${id}/maker-forward-to-checker`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  async makerReturnToDsa(
+    id: number,
+    data: {
+      verification_checklist: MakerVerificationChecklist;
+      remarks: string;
+      expected_invoice_id: number;
+      expected_submitted_at: string | null;
+      expected_submission_event_id: number;
+    },
+  ): Promise<
+    ApiResponse<{
+      commission: FinalizedCommission;
+      notification_sent: boolean;
+      notification_status: string;
+      notification_error?: string | null;
+    }>
+  > {
+    return request<
+      ApiResponse<{
+        commission: FinalizedCommission;
+        notification_sent: boolean;
+        notification_status: string;
+        notification_error?: string | null;
+      }>
+    >(`v1/commissions/${id}/maker-return-to-dsa`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
   },
 
   // ── DSA Invoices ───────────────────────────────────────────────────────────────
