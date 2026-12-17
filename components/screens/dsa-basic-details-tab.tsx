@@ -1447,7 +1447,7 @@ export function DsaBasicDetailsTab({
                 </div>
 
                 <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 shadow-2xs">
-                  <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">Incorporation Date (DOB / DOI)</Label>
+                  <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">Date of Birth</Label>
                   <Input
                     type="date"
                     value={formData.date_of_birth || ""}
