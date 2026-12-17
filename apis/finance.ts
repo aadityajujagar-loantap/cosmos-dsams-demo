@@ -130,6 +130,19 @@ export const financeApi = {
     );
   },
 
+  async dsaResubmitInvoice(
+    id: number,
+    formData: FormData,
+  ): Promise<ApiResponse<{ commission: FinalizedCommission; invoice: DsaInvoice }>> {
+    return request<ApiResponse<{ commission: FinalizedCommission; invoice: DsaInvoice }>>(
+      `v1/commissions/${id}/dsa-resubmit-invoice`,
+      {
+        method: "POST",
+        body: formData,
+      },
+    );
+  },
+
   async dsaAcknowledgeZeroCommission(
     id: number,
     data?: { remarks?: string },

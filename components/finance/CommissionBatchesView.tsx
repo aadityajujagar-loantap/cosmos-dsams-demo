@@ -2,12 +2,15 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
   Download,
   Eye,
   FileText,
   HelpCircle,
   RefreshCw,
+  RotateCcw,
   Send,
   Upload,
 } from "lucide-react";
@@ -19,7 +22,7 @@ import {
   Card,
   CardContent,
   CardHeader,
-  Drawer,
+  DatePicker,
   Field,
   Input,
   Label,
@@ -58,6 +61,19 @@ const formatEventStatus = (status?: string | null): string => {
     .join(" ");
 };
 
+const DSA_INVOICE_NO_REGEX = /^[A-Za-z0-9\-/_.]+$/;
+
+const getTodayIsoDate = (): string => new Date().toLocaleDateString("en-CA");
+
+const getIndianFyStartDate = (periodStart?: string | null): string | undefined => {
+  if (!periodStart) return undefined;
+  const parsed = new Date(periodStart);
+  if (Number.isNaN(parsed.getTime())) return undefined;
+  const month = parsed.getMonth() + 1;
+  const fyStartYear = month >= 4 ? parsed.getFullYear() : parsed.getFullYear() - 1;
+  return `${fyStartYear}-04-01`;
+};
+
 function CommissionStatusBadge({ status }: { status: CommissionStatus | string }) {
   switch (status) {
     case "COMPUTED":
@@ -66,6 +82,8 @@ function CommissionStatusBadge({ status }: { status: CommissionStatus | string }
       return <Badge tone="amber">Pending DSA Review</Badge>;
     case "DSA_APPROVED":
       return <Badge tone="green">DSA Approved</Badge>;
+    case "RETURNED_TO_DSA":
+      return <Badge tone="amber">Invoice Returned for Correction</Badge>;
     case "DSA_ZERO_PAYOUT_ACCEPTED":
       return <Badge tone="blue">Zero Payout Accepted</Badge>;
     case "DSA_QUERY_RAISED":
@@ -108,9 +126,17 @@ export function CommissionBatchesView({
   const [approveTarget, setApproveTarget] = useState<FinalizedCommission | null>(null);
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null);
   const [dsaInvoiceNo, setDsaInvoiceNo] = useState<string>("");
-  const [invoiceDate, setInvoiceDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [invoiceDate, setInvoiceDate] = useState<string>("");
   const [approveRemarks, setApproveRemarks] = useState<string>("");
   const [submittingApprove, setSubmittingApprove] = useState(false);
+
+  // DSA Corrected Invoice Resubmission modal state
+  const [resubmitTarget, setResubmitTarget] = useState<FinalizedCommission | null>(null);
+  const [resubmitFile, setResubmitFile] = useState<File | null>(null);
+  const [resubmitInvoiceNo, setResubmitInvoiceNo] = useState<string>("");
+  const [resubmitInvoiceDate, setResubmitInvoiceDate] = useState<string>("");
+  const [resubmitRemarks, setResubmitRemarks] = useState<string>("");
+  const [submittingResubmit, setSubmittingResubmit] = useState(false);
 
   // DSA Raise Query modal state
   const [queryTarget, setQueryTarget] = useState<FinalizedCommission | null>(null);
@@ -151,6 +177,9 @@ export function CommissionBatchesView({
     try {
       const res = await financeApi.getCommissionDetails(id);
       setSelectedBatch(res.data);
+      if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
     } catch (err: unknown) {
       toast({
         title: "Failed to Load Details",
@@ -231,17 +260,49 @@ export function CommissionBatchesView({
     setApproveTarget(batch);
     setInvoiceFile(null);
     setDsaInvoiceNo("");
-    setInvoiceDate(new Date().toISOString().slice(0, 10));
+    setInvoiceDate("");
     setApproveRemarks("");
+  };
+
+  const validateInvoiceMetadata = (no: string, date: string, file: File | null, periodStart?: string | null): string | null => {
+    const trimmed = no.trim();
+    if (!trimmed) {
+      return "Please enter your invoice number.";
+    }
+    if (trimmed.length > 100 || !DSA_INVOICE_NO_REGEX.test(trimmed)) {
+      return "Invoice number must be up to 100 characters and use only letters, numbers, -, /, _, or .";
+    }
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return "Please select a valid invoice date.";
+    }
+    const today = getTodayIsoDate();
+    if (date > today) {
+      return "Invoice date cannot be in the future.";
+    }
+    const fyStart = getIndianFyStartDate(periodStart);
+    if (fyStart && date < fyStart) {
+      return `Invoice date cannot be earlier than the financial year start (${fyStart}).`;
+    }
+    if (!file) {
+      return "Please upload your signed tax invoice (PDF/JPG/PNG).";
+    }
+    return null;
   };
 
   const handleSubmitApprove = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!approveTarget) return;
-    if (!invoiceFile) {
+    if (!approveTarget || submittingApprove) return;
+
+    const validationError = validateInvoiceMetadata(
+      dsaInvoiceNo,
+      invoiceDate,
+      invoiceFile,
+      approveTarget.period?.start_date,
+    );
+    if (validationError || !invoiceFile) {
       toast({
-        title: "Invoice File Required",
-        description: "Please upload your signed tax invoice (PDF/JPG/PNG) before approving.",
+        title: "Validation Required",
+        description: validationError || "Please complete all mandatory invoice fields.",
         variant: "error",
       });
       return;
@@ -251,8 +312,8 @@ export function CommissionBatchesView({
     try {
       const fd = new FormData();
       fd.append("invoice_file", invoiceFile);
-      if (dsaInvoiceNo.trim()) fd.append("dsa_invoice_no", dsaInvoiceNo.trim());
-      if (invoiceDate) fd.append("invoice_date", invoiceDate);
+      fd.append("dsa_invoice_no", dsaInvoiceNo.trim());
+      fd.append("invoice_date", invoiceDate);
       if (approveRemarks.trim()) fd.append("remarks", approveRemarks.trim());
 
       const res = await financeApi.dsaApproveCommission(approveTarget.id, fd);
@@ -260,7 +321,7 @@ export function CommissionBatchesView({
         title: "Report Approved & Invoice Submitted",
         description:
           res.message ||
-          `Invoice ${res.data.invoice.invoice_no} submitted and case routed to Bank Maker bucket.`,
+          `Invoice ${res.data.invoice.dsa_invoice_no || res.data.invoice.invoice_no} submitted and routed to Bank Maker bucket.`,
         variant: "success",
       });
       setApproveTarget(null);
@@ -277,6 +338,89 @@ export function CommissionBatchesView({
       });
     } finally {
       setSubmittingApprove(false);
+    }
+  };
+
+  const openResubmitModal = async (batch: FinalizedCommission) => {
+    let targetBatch = batch;
+    if (!batch.latest_return_event_id || !batch.invoices || batch.invoices.length === 0) {
+      try {
+        const res = await financeApi.getCommissionDetails(batch.id);
+        targetBatch = res.data;
+      } catch {
+        // Fallback to existing batch snapshot if detail fetch fails
+      }
+    }
+    const latestInv = targetBatch.invoices?.[0];
+    setResubmitTarget(targetBatch);
+    setResubmitFile(null);
+    setResubmitInvoiceNo(latestInv?.dsa_invoice_no || "");
+    setResubmitInvoiceDate(latestInv?.invoice_date ? String(latestInv.invoice_date).slice(0, 10) : "");
+    setResubmitRemarks("");
+  };
+
+  const handleSubmitResubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resubmitTarget || submittingResubmit) return;
+
+    const validationError = validateInvoiceMetadata(
+      resubmitInvoiceNo,
+      resubmitInvoiceDate,
+      resubmitFile,
+      resubmitTarget.period?.start_date,
+    );
+    if (validationError || !resubmitFile) {
+      toast({
+        title: "Validation Required",
+        description: validationError || "Please upload your corrected invoice and complete all mandatory fields.",
+        variant: "error",
+      });
+      return;
+    }
+
+    const latestInv = resubmitTarget.invoices?.[0];
+    if (!latestInv?.id || !resubmitTarget.latest_return_event_id) {
+      toast({
+        title: "Missing Submission Context",
+        description: "Please refresh the commission statement before resubmitting.",
+        variant: "error",
+      });
+      return;
+    }
+
+    setSubmittingResubmit(true);
+    try {
+      const fd = new FormData();
+      fd.append("invoice_file", resubmitFile);
+      fd.append("dsa_invoice_no", resubmitInvoiceNo.trim());
+      fd.append("invoice_date", resubmitInvoiceDate);
+      fd.append("expected_invoice_id", String(latestInv.id));
+      fd.append("expected_submitted_at", latestInv.submitted_at ? String(latestInv.submitted_at) : "");
+      fd.append("expected_return_event_id", String(resubmitTarget.latest_return_event_id));
+      if (resubmitRemarks.trim()) fd.append("remarks", resubmitRemarks.trim());
+
+      const res = await financeApi.dsaResubmitInvoice(resubmitTarget.id, fd);
+      toast({
+        title: "Corrected Invoice Submitted",
+        description:
+          res.message ||
+          `Corrected invoice ${res.data.invoice.dsa_invoice_no || res.data.invoice.invoice_no} sent to Bank Maker for fresh verification.`,
+        variant: "success",
+      });
+      setResubmitTarget(null);
+      await loadCommissions();
+      if (selectedBatch?.id === resubmitTarget.id) {
+        await openDetails(resubmitTarget.id);
+      }
+      onInvoicesGenerated?.();
+    } catch (err: unknown) {
+      toast({
+        title: "Resubmission Failed",
+        description: err instanceof Error ? err.message : "Could not resubmit corrected invoice.",
+        variant: "error",
+      });
+    } finally {
+      setSubmittingResubmit(false);
     }
   };
 
@@ -362,6 +506,9 @@ export function CommissionBatchesView({
   const canDsaAct = (batch: FinalizedCommission) =>
     isDsaUser && (batch.status === "COMPUTED" || batch.status === "PENDING_DSA_REVIEW");
 
+  const canDsaResubmit = (batch: FinalizedCommission) =>
+    isDsaUser && batch.status === "RETURNED_TO_DSA";
+
   const hasPositivePayout = (batch: FinalizedCommission) => Number(batch.net_payable_amount ?? 0) > 0;
 
   const pendingReviewCount = commissions.filter(
@@ -373,22 +520,352 @@ export function CommissionBatchesView({
   const queryCount = commissions.filter((c) => c.status === "DSA_QUERY_RAISED").length;
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900">
-            {isDsaUser ? "Commission Calculation Reports & Review" : "Finalized Commission Batches"}
-          </h2>
-          <p className="text-sm text-slate-500">
-            {isDsaUser
-              ? "Review monthly XLSX statements, upload your signed tax invoice to approve, or raise a query for Bank Maker review."
-              : "Monthly calculated commission snapshots, DSA review status, and Maker bucket routing."}
-          </p>
+    <div className="space-y-5">
+      {selectedBatch ? (
+        <div className="space-y-6">
+          {/* Single-Page Batch Header */}
+          <div className="space-y-3 border-b border-slate-200 pb-4">
+            <div className="flex items-center justify-between gap-3">
+              <Button type="button" variant="outline" size="sm" onClick={() => setSelectedBatch(null)}>
+                <ArrowLeft className="h-4 w-4" /> Back to Statements
+              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedBatch.report_path && (
+                  <Button size="sm" variant="outline" onClick={() => handleDownloadReport(selectedBatch)}>
+                    <Download className="h-3.5 w-3.5" /> Download XLSX
+                  </Button>
+                )}
+                {canDsaAct(selectedBatch) && (
+                  <>
+                    {hasPositivePayout(selectedBatch) ? (
+                      <Button size="sm" onClick={() => openApproveModal(selectedBatch)}>
+                        <Upload className="h-3.5 w-3.5" /> Approve &amp; Invoice
+                      </Button>
+                    ) : (
+                      <Button size="sm" onClick={() => openZeroModal(selectedBatch)}>
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Accept (No Commission)
+                      </Button>
+                    )}
+                    <Button size="sm" variant="outline" onClick={() => openQueryModal(selectedBatch)}>
+                      <HelpCircle className="h-3.5 w-3.5" /> Raise Query
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+              <div>
+                <h2 className="text-xl font-semibold text-slate-900">Commission Batch #{selectedBatch.id}</h2>
+                <p className="text-sm text-slate-500 mt-0.5 whitespace-nowrap">
+                  {selectedBatch.period?.period_name || `Period #${selectedBatch.commission_period_id}`} &middot;{" "}
+                  Calculated on {formatDate(selectedBatch.calculated_at)}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <CommissionStatusBadge status={selectedBatch.status} />
+                {selectedBatch.maker_bucket_status && (
+                  <Badge tone="blue">Maker: {formatEventStatus(selectedBatch.maker_bucket_status)}</Badge>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 1. DSA Details */}
+          <Card>
+            <CardHeader className="py-3.5 px-5 border-b border-slate-100 font-semibold text-sm text-slate-900">
+              DSA Details
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="grid grid-cols-1 md:grid-cols-2 md:divide-x md:divide-slate-100 text-xs sm:text-[13px]">
+                <div className="divide-y divide-slate-100 px-5">
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <span className="text-slate-500">DSA Code</span>
+                    <span className="font-mono font-semibold text-slate-900">{selectedBatch.dsa_code || "—"}</span>
+                  </div>
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <span className="text-slate-500">Commission Period</span>
+                    <span className="font-medium text-slate-900">
+                      {selectedBatch.period?.period_name || `Period #${selectedBatch.commission_period_id}`}
+                    </span>
+                  </div>
+                </div>
+                <div className="divide-y divide-slate-100 px-5 border-t border-slate-100 md:border-t-0">
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <span className="text-slate-500">Sub-Region</span>
+                    <span className="font-medium text-slate-900">{selectedBatch.sub_region_code || "—"}</span>
+                  </div>
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <span className="text-slate-500">Commission State</span>
+                    <span className="font-medium text-slate-900">{selectedBatch.state || selectedBatch.branch_id}</span>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* 2. Latest Uploaded Invoice */}
+          {selectedBatch.invoices && selectedBatch.invoices.length > 0 && (
+            <Card>
+              <CardHeader className="py-3.5 px-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-sm text-slate-900">Latest Uploaded Invoice</span>
+                {selectedBatch.invoices[0] &&
+                  Boolean(
+                    selectedBatch.invoices[0].has_invoice_file ||
+                      selectedBatch.invoices[0].invoice_file_name ||
+                      selectedBatch.invoices[0].invoice_file_path,
+                  ) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleDownloadInvoiceFile(selectedBatch.invoices![0])}
+                    >
+                      <Download className="h-3.5 w-3.5" /> Download File
+                    </Button>
+                  )}
+              </CardHeader>
+              <CardContent className="p-0 text-xs sm:text-[13px]">
+                {selectedBatch.invoices.map((inv) => (
+                  <div key={inv.id} className="grid grid-cols-1 md:grid-cols-2 md:divide-x md:divide-slate-100">
+                    <div className="divide-y divide-slate-100 px-5">
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <span className="text-slate-500">DSA Invoice No.</span>
+                        <span className="font-semibold text-slate-900">{inv.dsa_invoice_no || "Pending"}</span>
+                      </div>
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <span className="text-slate-500">Invoice Date</span>
+                        <span className="font-medium text-slate-900">
+                          {inv.invoice_date ? formatDate(inv.invoice_date) : "—"}
+                        </span>
+                      </div>
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <span className="text-slate-500">System Reference</span>
+                        <span className="font-mono font-medium text-slate-900">{inv.invoice_no}</span>
+                      </div>
+                    </div>
+                    <div className="divide-y divide-slate-100 px-5 border-t border-slate-100 md:border-t-0">
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <span className="text-slate-500">Net Amount</span>
+                        <span className="font-semibold text-slate-900 tabular-nums">
+                          {formatInr(inv.net_payable_amount)}
+                        </span>
+                      </div>
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <span className="text-slate-500">Status</span>
+                        <span className="font-medium text-slate-900">{formatEventStatus(inv.status)}</span>
+                      </div>
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <span className="text-slate-500">Uploaded File</span>
+                        <span className="font-medium text-slate-900 truncate max-w-[240px]">
+                          {inv.invoice_file_name || "—"}
+                        </span>
+                      </div>
+                      {inv.submitted_at && (
+                        <div className="py-3 flex items-center justify-between gap-4">
+                          <span className="text-slate-500">Submitted Date</span>
+                          <span className="font-medium text-slate-900">{formatDate(inv.submitted_at)}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* 3. Commission Calculation Summary */}
+          <Card className="overflow-hidden">
+            <CardHeader className="py-3.5 px-5 border-b border-slate-100 font-semibold text-sm text-slate-900">
+              Commission Calculation Summary
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="divide-y divide-slate-100 px-5 text-xs sm:text-[13px]">
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <span className="text-slate-600">Total Disbursed Amount</span>
+                  <span className="font-medium text-slate-900 tabular-nums">
+                    {formatInr(selectedBatch.total_disbursed_amount)}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <span className="text-slate-600">Gross Commission Amount</span>
+                  <span className="font-semibold text-emerald-700 tabular-nums">
+                    {formatInr(selectedBatch.total_commission_amount)}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <span className="text-slate-600">TDS Deducted</span>
+                  <span className="font-medium text-rose-600 tabular-nums">
+                    {`-${formatInr(selectedBatch.total_tds_amount)}`}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <span className="text-slate-600">GST ({formatGstTag(selectedBatch.gst_charge_type)})</span>
+                  <span className="font-medium text-slate-900 tabular-nums">
+                    {formatInr(selectedBatch.total_gst_amount ?? 0)}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between px-5 py-3.5 bg-slate-50 border-t border-slate-200">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-700">Net Payable</span>
+                <span className="text-base font-bold text-blue-700 tabular-nums">
+                  {formatInr(selectedBatch.net_payable_amount)}
+                </span>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* 4. Commission Line Items */}
+          <Card>
+            <CardHeader className="py-3.5 px-5 border-b border-slate-100 font-semibold text-sm text-slate-900">
+              Commission Line Items ({selectedBatch.items?.length || 0})
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="overflow-x-auto max-h-80">
+                <table className="w-full text-xs sm:text-[13px] text-left">
+                  <thead className="bg-slate-50 border-b border-slate-200 font-semibold uppercase text-[11px] text-slate-600 sticky top-0">
+                    <tr>
+                      <th className="py-3 px-5">Customer / Loan A/C</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">Disbursed</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">Commission</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">TDS</th>
+                      <th className="py-3 px-5 text-right whitespace-nowrap">Net</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {selectedBatch.items?.map((it) => (
+                      <tr key={it.id} className="hover:bg-slate-50/60">
+                        <td className="py-3 px-5 align-middle">
+                          <div className="font-medium text-slate-900">
+                            {it.customer_name || it.lead?.CustName || "Customer"}
+                          </div>
+                          {it.loan_account_no && (
+                            <div className="font-mono text-xs text-slate-500 mt-0.5">{it.loan_account_no}</div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums align-middle text-slate-700">
+                          {formatInr(it.disbursed_amount)}
+                        </td>
+                        <td className="py-3 px-3 text-right text-emerald-700 font-medium whitespace-nowrap tabular-nums align-middle">
+                          {formatInr(it.gross_commission)}
+                        </td>
+                        <td className="py-3 px-3 text-right text-rose-600 whitespace-nowrap tabular-nums align-middle">
+                          <div>{`-${formatInr(it.tds_amount)}`}</div>
+                          {it.tds_rate !== undefined && (
+                            <div className="text-[11px] text-slate-400">{Number(it.tds_rate).toFixed(2)}%</div>
+                          )}
+                        </td>
+                        <td className="py-3 px-5 text-right font-semibold text-slate-900 whitespace-nowrap tabular-nums align-middle">
+                          {formatInr(it.net_commission)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* 5. Remarks & Workflow History */}
+          {(selectedBatch.dsa_remarks ||
+            (selectedBatch.workflow_events && selectedBatch.workflow_events.length > 0)) && (
+            <Card>
+              <CardHeader className="py-3.5 px-5 border-b border-slate-100 font-semibold text-sm text-slate-900">
+                Remarks &amp; Workflow History
+              </CardHeader>
+              <CardContent className="p-0">
+                {selectedBatch.dsa_remarks && (
+                  <div className="px-5 py-3.5 bg-slate-50/60 border-b border-slate-100 text-xs sm:text-[13px] flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
+                    <span className="text-slate-500 font-medium shrink-0">
+                      DSA {selectedBatch.dsa_action === "QUERY_RAISED" ? "Query Remarks:" : "Approval Remarks:"}
+                    </span>
+                    <span className="text-slate-800 whitespace-pre-wrap">{selectedBatch.dsa_remarks}</span>
+                  </div>
+                )}
+
+                {selectedBatch.workflow_events && selectedBatch.workflow_events.length > 0 && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs sm:text-[13px] text-left">
+                      <thead className="bg-slate-50 border-b border-slate-200 font-semibold uppercase text-[11px] text-slate-600">
+                        <tr>
+                          <th className="py-2.5 px-5 whitespace-nowrap">Date</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">Action</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">By</th>
+                          <th className="py-2.5 px-5">Remarks</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 bg-white">
+                        {selectedBatch.workflow_events.map((ev) => (
+                          <tr key={ev.id}>
+                            <td className="py-3 px-5 whitespace-nowrap text-slate-600 align-top">
+                              {formatDate(ev.created_at)}
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap font-medium text-slate-900 align-top">
+                              {formatEventStatus(ev.action)}
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap text-slate-700 align-top">
+                              {ev.actor?.name || "Bank Review"}
+                            </td>
+                            <td className="py-3 px-5 text-slate-700 align-top">{ev.remarks || "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* 6. Invoice Returned for Correction (Moved to end of page) */}
+          {selectedBatch.status === "RETURNED_TO_DSA" && (
+            <Card className="border-amber-300 bg-amber-50/40">
+              <CardHeader className="py-3.5 px-5 border-b border-amber-200 bg-amber-50 flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-sm text-amber-900 flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-600" />
+                  Invoice Returned for Correction
+                </span>
+                {selectedBatch.maker_reviewed_at && (
+                  <span className="text-xs font-medium text-amber-800">
+                    Returned on {formatDate(selectedBatch.maker_reviewed_at)}
+                  </span>
+                )}
+              </CardHeader>
+              <CardContent className="p-5 space-y-4 text-xs sm:text-[13px]">
+                <div className="divide-y divide-amber-200/70 rounded-lg border border-amber-200 bg-white px-4">
+                  <div className="py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                    <span className="text-slate-500 font-medium shrink-0">Correction Required (Maker Remarks)</span>
+                    <span className="font-semibold text-slate-900 sm:text-right whitespace-pre-wrap">
+                      {selectedBatch.maker_remarks || "Please review and resubmit complete invoice details."}
+                    </span>
+                  </div>
+                  <div className="py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                    <span className="text-slate-500 font-medium shrink-0">Next Step</span>
+                    <span className="text-slate-700 sm:text-right">
+                      Enter a valid DSA Invoice Number and Invoice Date, and upload the corrected signed tax invoice.
+                    </span>
+                  </div>
+                </div>
+                {canDsaResubmit(selectedBatch) && (
+                  <div className="flex justify-end">
+                    <Button size="sm" onClick={() => openResubmitModal(selectedBatch)}>
+                      <RotateCcw className="h-4 w-4" /> Submit Corrected Invoice
+                    </Button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
         </div>
-        <Button onClick={loadCommissions} variant="outline" size="sm" disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
-        </Button>
-      </div>
+      ) : (
+        <>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <h2 className="text-lg font-semibold text-slate-900">
+              {isDsaUser ? "Commission Calculation Reports & Review" : "Finalized Commission Batches"}
+            </h2>
+            <Button onClick={loadCommissions} variant="outline" size="sm" disabled={loading}>
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
+            </Button>
+          </div>
 
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -431,14 +908,16 @@ export function CommissionBatchesView({
               <option value="PENDING_DSA_REVIEW">Pending DSA Review</option>
               <option value="COMPUTED">Computed</option>
               <option value="DSA_APPROVED">DSA Approved</option>
+              <option value="RETURNED_TO_DSA">Invoice Returned for Correction</option>
+              <option value="MAKER_REVIEWED">Maker Reviewed</option>
               <option value="DSA_ZERO_PAYOUT_ACCEPTED">Zero Payout Accepted</option>
               <option value="DSA_QUERY_RAISED">Query Raised</option>
             </Select>
           </div>
           <div className="flex-1">
-            <Label className="text-xs font-semibold text-slate-600 mb-1.5 block">Search (State / Sub-Region / DSA Code)</Label>
+            <Label className="text-xs font-semibold text-slate-600 mb-1.5 block">Search</Label>
             <Input
-              placeholder="Search by state, sub-region, or DSA code..."
+              placeholder="State, sub-region, or DSA code..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
@@ -452,18 +931,18 @@ export function CommissionBatchesView({
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-600">
-              <thead className="bg-slate-50 border-b border-slate-200 text-xs font-semibold uppercase tracking-wide text-slate-700">
+            <table className="w-full text-left text-xs sm:text-[13px] text-slate-600">
+              <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-700">
                 <tr>
-                  <th className="py-3 px-4 whitespace-nowrap">Batch</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Period &amp; State</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Disbursed</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Gross Comm.</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">TDS</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">GST</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Net Payable</th>
-                  <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Batch</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Period &amp; State</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">Disbursed</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">Commission</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">TDS</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">GST</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">Net Payable</th>
+                  <th className="py-3 px-3 text-center whitespace-nowrap">Status</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -475,43 +954,45 @@ export function CommissionBatchesView({
                   </tr>
                 ) : (
                   commissions.map((c) => {
-                    const uploadedInvoice = c.invoices?.find((inv) => Boolean(inv.invoice_file_path));
+                    const uploadedInvoice = c.invoices?.find((inv) =>
+                      Boolean(inv.has_invoice_file || inv.invoice_file_name || inv.invoice_file_path),
+                    );
                     return (
                       <tr key={c.id} className="hover:bg-slate-50/70">
-                        <td className="py-3.5 px-4 whitespace-nowrap align-middle">
-                          <div className="font-mono font-bold text-slate-900">#{c.id}</div>
-                          <div className="text-xs font-mono text-slate-400">{c.dsa_code || c.branch_id}</div>
+                        <td className="py-3.5 px-3 whitespace-nowrap align-middle">
+                          <div className="font-mono font-semibold text-slate-900">#{c.id}</div>
+                          <div className="text-[11px] font-mono text-slate-500 mt-0.5">{c.dsa_code || c.branch_id}</div>
                         </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap align-middle">
+                        <td className="py-3.5 px-3 whitespace-nowrap align-middle">
                           <div className="font-medium text-slate-900">{c.period?.period_name || `Period #${c.commission_period_id}`}</div>
-                          <div className="text-xs text-slate-500">
+                          <div className="text-[11px] text-slate-500 mt-0.5">
                             {c.sub_region_code || "—"} &middot; {c.state || c.branch_id}
                           </div>
                         </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums align-middle">
+                        <td className="py-3.5 px-3 text-right whitespace-nowrap tabular-nums align-middle text-slate-700">
                           {formatInr(c.total_disbursed_amount)}
                         </td>
-                        <td className="py-3.5 px-4 text-right font-semibold text-emerald-600 whitespace-nowrap tabular-nums align-middle">
+                        <td className="py-3.5 px-3 text-right font-semibold text-emerald-600 whitespace-nowrap tabular-nums align-middle">
                           {formatInr(c.total_commission_amount)}
                         </td>
-                        <td className="py-3.5 px-4 text-right text-rose-600 whitespace-nowrap tabular-nums align-middle">
+                        <td className="py-3.5 px-3 text-right text-rose-600 whitespace-nowrap tabular-nums align-middle">
                           {`-${formatInr(c.total_tds_amount)}`}
                         </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums align-middle">
+                        <td className="py-3.5 px-3 text-right whitespace-nowrap tabular-nums align-middle">
                           <div>{formatInr(c.total_gst_amount ?? 0)}</div>
                           {c.gst_charge_type && c.gst_charge_type !== "NOT_APPLICABLE" && (
-                            <div className="text-[10px] text-slate-400">{c.gst_charge_type}</div>
+                            <div className="text-[10px] text-slate-400 mt-0.5">{c.gst_charge_type}</div>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 text-right font-bold text-blue-700 whitespace-nowrap tabular-nums align-middle">
+                        <td className="py-3.5 px-3 text-right font-bold text-blue-700 whitespace-nowrap tabular-nums align-middle">
                           {formatInr(c.net_payable_amount)}
                         </td>
-                        <td className="py-3.5 px-4 text-center whitespace-nowrap align-middle">
+                        <td className="py-3.5 px-3 text-center whitespace-nowrap align-middle">
                           <CommissionStatusBadge status={c.status} />
                         </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap align-middle">
+                        <td className="py-3.5 px-3 text-right whitespace-nowrap align-middle">
                           <div className="inline-flex flex-nowrap items-center justify-end gap-1.5">
-                            <Button size="sm" variant="ghost" onClick={() => openDetails(c.id)}>
+                            <Button size="sm" variant="ghost" disabled={detailLoading} onClick={() => openDetails(c.id)}>
                               <Eye className="h-3.5 w-3.5" /> Details
                             </Button>
                             {c.report_path && (
@@ -534,6 +1015,11 @@ export function CommissionBatchesView({
                                   <HelpCircle className="h-3.5 w-3.5" /> Raise Query
                                 </Button>
                               </>
+                            )}
+                            {canDsaResubmit(c) && (
+                              <Button size="sm" onClick={() => openResubmitModal(c)}>
+                                <RotateCcw className="h-3.5 w-3.5" /> Submit Corrected Invoice
+                              </Button>
                             )}
                             {uploadedInvoice && (
                               <Button
@@ -564,189 +1050,45 @@ export function CommissionBatchesView({
           </div>
         </CardContent>
       </Card>
-
-      {/* Batch Details Drawer */}
-      <Drawer
-        open={Boolean(selectedBatch) || detailLoading}
-        onClose={() => setSelectedBatch(null)}
-        title={`Commission Batch #${selectedBatch?.id || ""}`}
-        description={
-          selectedBatch
-            ? `${selectedBatch.period?.period_name || ""} • Calculated ${formatDate(selectedBatch.calculated_at)}`
-            : "Loading..."
-        }
-      >
-        {selectedBatch && (
-          <div className="space-y-5 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <CommissionStatusBadge status={selectedBatch.status} />
-              {selectedBatch.maker_bucket_status && (
-                <Badge tone="blue">Maker Bucket: {formatEventStatus(selectedBatch.maker_bucket_status)}</Badge>
-              )}
-            </div>
-
-            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-              <div className="grid grid-cols-2 gap-x-6 gap-y-3">
-                <div>
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">DSA Code</div>
-                  <div className="text-sm font-semibold text-slate-900 mt-0.5 font-mono">{selectedBatch.dsa_code || "—"}</div>
-                </div>
-                <div>
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Sub-Region &amp; State</div>
-                  <div className="text-sm font-semibold text-slate-900 mt-0.5">
-                    {selectedBatch.sub_region_code || "—"} &middot; {selectedBatch.state || selectedBatch.branch_id}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Disbursed Total</div>
-                  <div className="text-sm font-semibold text-slate-900 mt-0.5 tabular-nums">
-                    {formatInr(selectedBatch.total_disbursed_amount)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Gross Commission</div>
-                  <div className="text-sm font-semibold text-emerald-700 mt-0.5 tabular-nums">
-                    {formatInr(selectedBatch.total_commission_amount)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">TDS Deducted</div>
-                  <div className="text-sm font-semibold text-rose-600 mt-0.5 tabular-nums">
-                    {`-${formatInr(selectedBatch.total_tds_amount)}`}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                    GST ({formatGstTag(selectedBatch.gst_charge_type)})
-                  </div>
-                  <div className="text-sm font-semibold text-slate-900 mt-0.5 tabular-nums">
-                    {formatInr(selectedBatch.total_gst_amount ?? 0)}
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center justify-between pt-3 border-t border-slate-200">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">Net Payable</span>
-                <span className="text-base font-bold text-blue-700 tabular-nums">
-                  {formatInr(selectedBatch.net_payable_amount)}
-                </span>
-              </div>
-            </div>
-
-            {selectedBatch.dsa_remarks && (
-              <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50/70 text-xs">
-                <div className="font-semibold text-slate-800 mb-1">
-                  DSA {selectedBatch.dsa_action === "QUERY_RAISED" ? "Query Remarks" : "Approval Remarks"}
-                </div>
-                <p className="text-slate-700 whitespace-pre-wrap leading-relaxed">{selectedBatch.dsa_remarks}</p>
-              </div>
-            )}
-
-            {selectedBatch.invoices && selectedBatch.invoices.length > 0 && (
-              <div className="space-y-2">
-                <h4 className="font-semibold text-slate-900">Linked Invoice(s)</h4>
-                {selectedBatch.invoices.map((inv) => (
-                  <div key={inv.id} className="p-3 rounded-lg border border-slate-200 bg-white flex items-center justify-between gap-3 text-xs">
-                    <div>
-                      <div className="font-semibold text-slate-900">
-                        {inv.invoice_no} {inv.dsa_invoice_no ? `(Ref: ${inv.dsa_invoice_no})` : ""}
-                      </div>
-                      <div className="text-slate-500 mt-0.5">
-                        Date: {formatDate(inv.invoice_date)} &middot; Net: {formatInr(inv.net_payable_amount)} &middot; Status: {inv.status}
-                      </div>
-                    </div>
-                    {inv.invoice_file_path && (
-                      <Button size="sm" variant="outline" onClick={() => handleDownloadInvoiceFile(inv)}>
-                        <Download className="h-3.5 w-3.5" /> File
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="space-y-2">
-              <h4 className="font-semibold text-slate-900">Commission Line Items ({selectedBatch.items?.length || 0})</h4>
-              <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-80">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-b border-slate-200 font-semibold uppercase text-slate-700 sticky top-0">
-                    <tr>
-                      <th className="py-2.5 px-3 whitespace-nowrap">DSA</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap">Customer / A/C</th>
-                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Disbursed</th>
-                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Commission</th>
-                      <th className="py-2.5 px-3 text-right whitespace-nowrap">TDS</th>
-                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Net</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white">
-                    {selectedBatch.items?.map((it) => (
-                      <tr key={it.id} className="hover:bg-slate-50/60">
-                        <td className="py-2.5 px-3 font-mono text-xs whitespace-nowrap align-middle">{it.dsa_code}</td>
-                        <td className="py-2.5 px-3 align-middle">
-                          <div className="font-medium text-slate-900 whitespace-nowrap">
-                            {it.customer_name || it.lead?.CustName || "Customer"}
-                          </div>
-                          {it.loan_account_no && (
-                            <div className="font-mono text-[11px] text-slate-400 whitespace-nowrap">{it.loan_account_no}</div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-medium whitespace-nowrap tabular-nums align-middle">
-                          {formatInr(it.disbursed_amount)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-emerald-700 whitespace-nowrap tabular-nums align-middle">
-                          {formatInr(it.gross_commission)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-rose-600 whitespace-nowrap tabular-nums align-middle">
-                          <div>{`-${formatInr(it.tds_amount)}`}</div>
-                          {it.tds_rate !== undefined && (
-                            <div className="text-[10px] text-slate-400">{Number(it.tds_rate).toFixed(2)}%</div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap tabular-nums align-middle">
-                          {formatInr(it.net_commission)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {selectedBatch.workflow_events && selectedBatch.workflow_events.length > 0 && (
-              <div className="space-y-2 pt-1">
-                <h4 className="font-semibold text-slate-900">Workflow Audit History</h4>
-                <div className="space-y-2.5 border-l-2 border-slate-200 pl-3.5">
-                  {selectedBatch.workflow_events.map((ev) => (
-                    <div key={ev.id} className="text-xs rounded-md bg-slate-50/70 border border-slate-200 p-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-1">
-                        <span className="font-semibold text-slate-800">{formatEventStatus(ev.action)}</span>
-                        <Badge tone="slate">{formatEventStatus(ev.to_status)}</Badge>
-                      </div>
-                      <div className="text-slate-500 mt-0.5">
-                        {formatDate(ev.created_at)} {ev.actor?.name ? `by ${ev.actor.name}` : ""}
-                      </div>
-                      {ev.remarks && <div className="text-slate-700 mt-1">{ev.remarks}</div>}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </Drawer>
+        </>
+      )}
 
       {/* DSA Approve & Upload Invoice Modal */}
       <Modal
         open={Boolean(approveTarget)}
         onClose={() => !submittingApprove && setApproveTarget(null)}
         title={`Approve & Upload Invoice — Batch #${approveTarget?.id || ""}`}
-        description="Confirm the calculated commission amounts, attach your signed tax invoice, and route to the Bank Maker bucket."
       >
         {approveTarget && (
           <form onSubmit={handleSubmitApprove} className="space-y-4">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 bg-slate-50 rounded-lg border border-slate-200 text-xs">
               <div>
-                <div className="text-slate-500 font-medium">Gross Comm.</div>
+                <div className="text-slate-500 font-medium">DSA Code</div>
+                <div className="font-mono font-semibold text-slate-900 mt-0.5">{approveTarget.dsa_code || "—"}</div>
+              </div>
+              <div>
+                <div className="text-slate-500 font-medium">DSA Name</div>
+                <div className="font-semibold text-slate-900 mt-0.5 truncate">
+                  {approveTarget.dsa_profile?.entity_name ||
+                    [approveTarget.dsa_profile?.first_name, approveTarget.dsa_profile?.last_name]
+                      .filter(Boolean)
+                      .join(" ") ||
+                    approveTarget.dsa_profile?.contact_person ||
+                    "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500 font-medium">Commission Period</div>
+                <div className="font-semibold text-slate-900 mt-0.5">
+                  {approveTarget.period?.period_name || `Period #${approveTarget.commission_period_id}`}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500 font-medium">Commission State</div>
+                <div className="font-semibold text-slate-900 mt-0.5">{approveTarget.state || "—"}</div>
+              </div>
+              <div>
+                <div className="text-slate-500 font-medium">Base Comm.</div>
                 <div className="font-semibold text-emerald-700 mt-0.5 tabular-nums">
                   {formatInr(approveTarget.total_commission_amount)}
                 </div>
@@ -775,19 +1117,24 @@ export function CommissionBatchesView({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field>
-                <Label className="text-xs">Your Invoice Number (Optional)</Label>
+                <Label className="text-xs">DSA Invoice Number *</Label>
                 <Input
                   placeholder="e.g. DSA/2026-27/001"
                   value={dsaInvoiceNo}
                   onChange={(e) => setDsaInvoiceNo(e.target.value)}
+                  maxLength={100}
+                  required
                 />
               </Field>
               <Field>
-                <Label className="text-xs">Invoice Date</Label>
-                <Input
-                  type="date"
+                <Label className="text-xs">DSA Invoice Date *</Label>
+                <DatePicker
                   value={invoiceDate}
                   onChange={(e) => setInvoiceDate(e.target.value)}
+                  min={getIndianFyStartDate(approveTarget.period?.start_date)}
+                  max={getTodayIsoDate()}
+                  displayFormat="DD/MM/YYYY"
+                  required
                 />
               </Field>
             </div>
@@ -831,12 +1178,145 @@ export function CommissionBatchesView({
         )}
       </Modal>
 
+      {/* DSA Corrected Invoice Resubmission Modal */}
+      <Modal
+        open={Boolean(resubmitTarget)}
+        onClose={() => !submittingResubmit && setResubmitTarget(null)}
+        title={`Submit Corrected Invoice — Batch #${resubmitTarget?.id || ""}`}
+      >
+        {resubmitTarget && (
+          <form onSubmit={handleSubmitResubmit} className="space-y-4">
+            {resubmitTarget.maker_remarks && (
+              <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-xs space-y-1">
+                <div className="font-semibold text-amber-900 flex items-center justify-between gap-2">
+                  <span>Maker Return Remarks</span>
+                  {resubmitTarget.maker_reviewed_at && (
+                    <span className="font-normal text-amber-700">
+                      Returned: {formatDate(resubmitTarget.maker_reviewed_at)}
+                    </span>
+                  )}
+                </div>
+                <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">{resubmitTarget.maker_remarks}</p>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 bg-slate-50 rounded-lg border border-slate-200 text-xs">
+              <div>
+                <div className="text-slate-500 font-medium">DSA Code</div>
+                <div className="font-mono font-semibold text-slate-900 mt-0.5">{resubmitTarget.dsa_code || "—"}</div>
+              </div>
+              <div>
+                <div className="text-slate-500 font-medium">Commission Period</div>
+                <div className="font-semibold text-slate-900 mt-0.5">
+                  {resubmitTarget.period?.period_name || `Period #${resubmitTarget.commission_period_id}`}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500 font-medium">Commission State</div>
+                <div className="font-semibold text-slate-900 mt-0.5">{resubmitTarget.state || "—"}</div>
+              </div>
+              <div>
+                <div className="text-slate-500 font-medium">Net Payable</div>
+                <div className="font-bold text-blue-700 mt-0.5 tabular-nums">
+                  {formatInr(resubmitTarget.net_payable_amount)}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500 font-medium">Base Comm.</div>
+                <div className="font-semibold text-emerald-700 mt-0.5 tabular-nums">
+                  {formatInr(resubmitTarget.total_commission_amount)}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500 font-medium">TDS Deducted</div>
+                <div className="font-semibold text-rose-600 mt-0.5 tabular-nums">
+                  {`-${formatInr(resubmitTarget.total_tds_amount)}`}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500 font-medium">
+                  GST ({formatGstTag(resubmitTarget.gst_charge_type)})
+                </div>
+                <div className="font-semibold text-slate-900 mt-0.5 tabular-nums">
+                  {formatInr(resubmitTarget.total_gst_amount ?? 0)}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500 font-medium">Latest File</div>
+                <div className="font-medium text-slate-700 mt-0.5 truncate">
+                  {resubmitTarget.invoices?.[0]?.invoice_file_name || "On file"}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field>
+                <Label className="text-xs">DSA Invoice Number *</Label>
+                <Input
+                  placeholder="e.g. DSA/2026-27/001"
+                  value={resubmitInvoiceNo}
+                  onChange={(e) => setResubmitInvoiceNo(e.target.value)}
+                  maxLength={100}
+                  required
+                />
+              </Field>
+              <Field>
+                <Label className="text-xs">DSA Invoice Date *</Label>
+                <DatePicker
+                  value={resubmitInvoiceDate}
+                  onChange={(e) => setResubmitInvoiceDate(e.target.value)}
+                  min={getIndianFyStartDate(resubmitTarget.period?.start_date)}
+                  max={getTodayIsoDate()}
+                  displayFormat="DD/MM/YYYY"
+                  required
+                />
+              </Field>
+            </div>
+
+            <Field>
+              <Label className="text-xs">Upload Corrected Tax Invoice File (PDF / JPG / PNG, max 5 MB) *</Label>
+              <input
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png"
+                onChange={(e) => setResubmitFile(e.target.files?.[0] || null)}
+                required
+                className="block w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-700 file:mr-3 file:rounded file:border-0 file:bg-slate-100 file:px-3 file:py-1 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-200 cursor-pointer focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              />
+            </Field>
+
+            <Field>
+              <Label className="text-xs">Resubmission Note (Optional)</Label>
+              <Textarea
+                rows={3}
+                placeholder="Briefly describe the correction made..."
+                value={resubmitRemarks}
+                onChange={(e) => setResubmitRemarks(e.target.value)}
+              />
+            </Field>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setResubmitTarget(null)}
+                disabled={submittingResubmit}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={submittingResubmit}>
+                <RotateCcw className="h-4 w-4" />
+                {submittingResubmit ? "Submitting..." : "Submit Corrected Invoice"}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
       {/* DSA Raise Query Modal */}
       <Modal
         open={Boolean(queryTarget)}
         onClose={() => !submittingQuery && setQueryTarget(null)}
         title={`Raise Query — Batch #${queryTarget?.id || ""}`}
-        description="Describe any discrepancy in disbursement, commission rate, TDS, or GST. This case will be placed in the Bank Maker bucket."
       >
         {queryTarget && (
           <form onSubmit={handleSubmitQuery} className="space-y-4">
@@ -874,7 +1354,6 @@ export function CommissionBatchesView({
         open={Boolean(zeroTarget)}
         onClose={() => !submittingZero && setZeroTarget(null)}
         title={`Accept Zero Commission — Batch #${zeroTarget?.id || ""}`}
-        description="Net payable commission for this statement is ₹0.00. No invoice upload is required; confirming routes this batch to Bank Maker & Checker for closure comments."
       >
         {zeroTarget && (
           <form onSubmit={handleSubmitZeroAcknowledge} className="space-y-4">
