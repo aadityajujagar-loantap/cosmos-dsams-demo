@@ -562,12 +562,22 @@ export function DsaBasicDetailsTab({
           business_type: dsa.business_type || normalizeConstitution(dsa.constitution || dsa.business_type || ""),
           nature_of_business: dsa.nature_of_business || "",
           registration_no_llpin_cin: dsa.registration_no_llpin_cin || "",
-          date_of_birth: dsa.date_of_birth
-            ? String(dsa.date_of_birth).substring(0, 10)
-            : dsa.dob || dsa.doi || dsa.date_of_incorporation
-              ? String(dsa.dob || dsa.doi || dsa.date_of_incorporation).substring(0, 10)
-              : "",
-          age: dsa.age || "",
+          ...(isEntity
+            ? {
+                date_of_registration: dsa.date_of_registration
+                  ? String(dsa.date_of_registration).substring(0, 10)
+                  : dsa.date_of_incorporation || dsa.doi
+                    ? String(dsa.date_of_incorporation || dsa.doi).substring(0, 10)
+                    : "",
+              }
+            : {
+                date_of_birth: dsa.date_of_birth
+                  ? String(dsa.date_of_birth).substring(0, 10)
+                  : dsa.dob || dsa.doi || dsa.date_of_incorporation
+                    ? String(dsa.dob || dsa.doi || dsa.date_of_incorporation).substring(0, 10)
+                    : "",
+                age: dsa.age || "",
+              }),
           education_qualification: dsa.education_qualification || "",
           aadhaar_no: dsa.aadhaar_no || dsa.aadhaar || "",
         });
@@ -704,6 +714,7 @@ export function DsaBasicDetailsTab({
                   mobile_no: "",
                   pan_no: "",
                   qualification: "",
+                  date_of_birth: "",
                   din_dpin_no: "",
                 },
               ],
@@ -1366,26 +1377,13 @@ export function DsaBasicDetailsTab({
                   />
                 </div>
 
-                <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 shadow-2xs">
-                  <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">Date of Birth</Label>
+                <div className="rounded-md border border-slate-200 bg-white p-3 shadow-2xs">
+                  <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">Date of Registration</Label>
                   <Input
                     type="date"
-                    value={formData.date_of_birth || ""}
-                    disabled
-                    readOnly
-                    className="bg-slate-100 text-slate-500 cursor-not-allowed border-slate-200"
-                  />
-                </div>
-
-                <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 shadow-2xs">
-                  <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">Vintage / Age (Years)</Label>
-                  <Input
-                    type="number"
-                    value={formData.age || ""}
-                    disabled
-                    readOnly
-                    className="bg-slate-100 text-slate-500 cursor-not-allowed border-slate-200"
-                    placeholder="Years in business"
+                    value={formData.date_of_registration || ""}
+                    max={new Date().toISOString().slice(0, 10)}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, date_of_registration: e.target.value }))}
                   />
                 </div>
               </div>
@@ -1437,13 +1435,17 @@ export function DsaBasicDetailsTab({
               }
             />
             <DetailItem
-              label={isEntity ? "Incorporation Date / Age (DOI)" : "Date of Birth / Age (DOB)"}
+              label={isEntity ? "Date of Registration" : "Date of Birth / Age (DOB)"}
               value={
-                (dsa.date_of_birth || dsa.dob || dsa.doi || dsa.date_of_incorporation)
-                  ? `${formatDate(dsa.date_of_birth || dsa.dob || dsa.doi || dsa.date_of_incorporation)}${dsa.age ? ` (${dsa.age} yrs)` : ""}`
-                  : dsa.age
-                    ? `${dsa.age} years`
+                isEntity
+                  ? (dsa.date_of_registration || dsa.date_of_incorporation || dsa.doi)
+                    ? formatDate(dsa.date_of_registration || dsa.date_of_incorporation || dsa.doi)
                     : "—"
+                  : (dsa.date_of_birth || dsa.dob || dsa.doi || dsa.date_of_incorporation)
+                    ? `${formatDate(dsa.date_of_birth || dsa.dob || dsa.doi || dsa.date_of_incorporation)}${dsa.age ? ` (${dsa.age} yrs)` : ""}`
+                    : dsa.age
+                      ? `${dsa.age} years`
+                      : "—"
               }
             />
             {!isEntity && (
@@ -2788,6 +2790,7 @@ export function DsaBasicDetailsTab({
                       <th className="p-2.5">Mobile</th>
                       <th className="p-2.5">PAN</th>
                       <th className="p-2.5">Aadhaar / DIN</th>
+                      <th className="p-2.5">DOB</th>
                       <th className="p-2.5 text-center w-12">Action</th>
                     </tr>
                   </thead>
@@ -2862,6 +2865,19 @@ export function DsaBasicDetailsTab({
                             className="h-8 text-xs font-mono"
                           />
                         </td>
+                        <td className="p-2">
+                          <Input
+                            type="date"
+                            value={sh.date_of_birth || ""}
+                            max={new Date().toISOString().slice(0, 10)}
+                            onChange={(e) => {
+                              const list = [...formData.stakeholders];
+                              list[idx] = { ...list[idx], date_of_birth: e.target.value };
+                              setFormData((prev) => ({ ...prev, stakeholders: list }));
+                            }}
+                            className="h-8 text-xs"
+                          />
+                        </td>
                         <td className="p-2 text-center">
                           <Button
                             variant="ghost"
@@ -2895,6 +2911,7 @@ export function DsaBasicDetailsTab({
                       mobile_no: "",
                       pan_no: "",
                       qualification: "",
+                      date_of_birth: "",
                       din_dpin_no: "",
                     });
                     setFormData((prev) => ({ ...prev, stakeholders: list }));
@@ -2915,6 +2932,7 @@ export function DsaBasicDetailsTab({
                     <th className="p-2.5">Mobile</th>
                     <th className="p-2.5">PAN</th>
                     <th className="p-2.5">Aadhaar / DIN</th>
+                    <th className="p-2.5">DOB</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2928,11 +2946,14 @@ export function DsaBasicDetailsTab({
                         <td className="p-2.5 font-mono text-slate-600">
                           {maskAadhaar(sh.din_dpin_no || sh.aadhaar) || "—"}
                         </td>
+                        <td className="p-2.5 text-slate-600 whitespace-nowrap">
+                          {sh.date_of_birth ? formatDate(sh.date_of_birth) : "—"}
+                        </td>
                       </tr>
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={5} className="p-4 text-center text-slate-400 italic">
+                      <td colSpan={6} className="p-4 text-center text-slate-400 italic">
                         No stakeholders recorded yet. Click Edit to add partners/directors.
                       </td>
                     </tr>
