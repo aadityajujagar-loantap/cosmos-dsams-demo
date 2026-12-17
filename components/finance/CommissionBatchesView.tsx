@@ -174,13 +174,18 @@ export function CommissionBatchesView({
                             <FileText className="h-3.5 w-3.5" /> Invoice
                           </Button>
                         )}
-                        <Button
-                          size="sm"
-                          disabled={generatingForId === c.id}
-                          onClick={() => handleGenerateInvoices(c)}
-                        >
-                          <Send className="h-3.5 w-3.5" /> Generate Invoices
-                        </Button>
+                        {Number(c.net_payable_amount ?? 0) > 0 &&
+                          c.status !== "DSA_ZERO_PAYOUT_ACCEPTED" &&
+                          c.status !== "COMPLETED_ZERO_PAYOUT" &&
+                          c.status !== "DSA_QUERY_RAISED" && (
+                            <Button
+                              size="sm"
+                              disabled={generatingForId === c.id}
+                              onClick={() => handleGenerateInvoices(c)}
+                            >
+                              <Send className="h-3.5 w-3.5" /> Generate Invoices
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>

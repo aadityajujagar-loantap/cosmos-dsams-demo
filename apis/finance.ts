@@ -144,6 +144,19 @@ export const financeApi = {
     });
   },
 
+  async makerForwardZeroToChecker(
+    id: number,
+    data: {
+      remarks: string;
+      expected_acceptance_event_id: number;
+    },
+  ): Promise<ApiResponse<FinalizedCommission>> {
+    return request<ApiResponse<FinalizedCommission>>(`v1/commissions/${id}/maker-forward-zero-to-checker`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
   async makerReturnToDsa(
     id: number,
     data: {

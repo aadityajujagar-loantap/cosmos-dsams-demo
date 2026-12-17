@@ -133,12 +133,12 @@ export function CommissionMakerBucketView() {
   const [searchTerm, setSearchTerm] = useState<string>("");
 
   const [selectedBatch, setSelectedBatch] = useState<FinalizedCommission | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [loadingBatchId, setLoadingBatchId] = useState<number | null>(null);
 
   // Maker Verification Checklist & Remarks state
   const [checklist, setChecklist] = useState<MakerVerificationChecklist>(createEmptyChecklist);
   const [makerRemarks, setMakerRemarks] = useState<string>("");
-  const [confirmAction, setConfirmAction] = useState<"forward" | "return" | null>(null);
+  const [confirmAction, setConfirmAction] = useState<"forward" | "return" | "forward-zero" | null>(null);
   const [submittingAction, setSubmittingAction] = useState(false);
 
   const loadBucket = useCallback(async () => {
@@ -169,7 +169,10 @@ export function CommissionMakerBucketView() {
   }, [loadBucket]);
 
   const syncReviewFormState = (commission: FinalizedCommission) => {
-    if (commission.status === "DSA_APPROVED" && commission.maker_bucket_status === "PENDING_REVIEW") {
+    if (
+      (commission.status === "DSA_APPROVED" || commission.status === "DSA_ZERO_PAYOUT_ACCEPTED") &&
+      commission.maker_bucket_status === "PENDING_REVIEW"
+    ) {
       setChecklist(createEmptyChecklist());
       setMakerRemarks("");
     } else {
@@ -184,7 +187,8 @@ export function CommissionMakerBucketView() {
   };
 
   const openDetails = async (id: number) => {
-    setDetailLoading(true);
+    if (loadingBatchId !== null) return;
+    setLoadingBatchId(id);
     try {
       const res = await financeApi.getCommissionDetails(id);
       setSelectedBatch(res.data);
@@ -199,7 +203,7 @@ export function CommissionMakerBucketView() {
         variant: "error",
       });
     } finally {
-      setDetailLoading(false);
+      setLoadingBatchId(null);
     }
   };
 
@@ -304,22 +308,90 @@ export function CommissionMakerBucketView() {
       selectedBatch?.latest_submission_event_id,
   );
 
+  const hasValidNonPositivePayout =
+    selectedBatch !== null &&
+    selectedBatch.net_payable_amount !== null &&
+    selectedBatch.net_payable_amount !== "" &&
+    Number.isFinite(Number(selectedBatch.net_payable_amount)) &&
+    Number(selectedBatch.net_payable_amount) <= 0;
+
+  const isZeroCommissionAcceptanceCase = Boolean(
+    selectedBatch &&
+      selectedBatch.dsa_action === "ACKNOWLEDGED_ZERO_COMMISSION" &&
+      hasValidNonPositivePayout &&
+      (selectedBatch.status === "DSA_ZERO_PAYOUT_ACCEPTED" || selectedBatch.status === "MAKER_REVIEWED"),
+  );
+
+  const isActionableZeroCommissionReview = Boolean(
+    selectedBatch &&
+      selectedBatch.can_maker_act &&
+      selectedBatch.status === "DSA_ZERO_PAYOUT_ACCEPTED" &&
+      selectedBatch.maker_bucket_status === "PENDING_REVIEW" &&
+      selectedBatch.dsa_action === "ACKNOWLEDGED_ZERO_COMMISSION" &&
+      hasValidNonPositivePayout &&
+      !latestInvoice?.id &&
+      Boolean(selectedBatch.latest_acceptance_event_id),
+  );
+
+  const canForwardZeroToChecker = Boolean(
+    isActionableZeroCommissionReview && trimmedRemarks.length > 0 && trimmedRemarks.length <= 2000,
+  );
+
   const handleConfirmMakerAction = async () => {
     if (!selectedBatch || !confirmAction || submittingAction) return;
-    const inv = selectedBatch.invoices?.[0];
-    if (!inv?.id || !selectedBatch.latest_submission_event_id) {
-      toast({
-        title: "Missing Review Context",
-        description: "Please refresh the commission case before submitting your decision.",
-        variant: "error",
-      });
-      return;
-    }
 
     if (!trimmedRemarks) {
       toast({
         title: "Maker Remarks Required",
         description: "Please enter verification remarks before proceeding.",
+        variant: "error",
+      });
+      return;
+    }
+
+    if (confirmAction === "forward-zero") {
+      if (!selectedBatch.latest_acceptance_event_id) {
+        toast({
+          title: "Missing Acceptance Context",
+          description: "Please refresh the commission case before submitting your decision.",
+          variant: "error",
+        });
+        return;
+      }
+
+      setSubmittingAction(true);
+      try {
+        const res = await financeApi.makerForwardZeroToChecker(selectedBatch.id, {
+          remarks: trimmedRemarks,
+          expected_acceptance_event_id: selectedBatch.latest_acceptance_event_id,
+        });
+        toast({
+          title: "Forwarded to Checker",
+          description:
+            res.message || `Zero commission batch #${selectedBatch.id} verified and forwarded to Checker.`,
+          variant: "success",
+        });
+        setSelectedBatch(res.data);
+        syncReviewFormState(res.data);
+        setConfirmAction(null);
+        await loadBucket();
+      } catch (err: unknown) {
+        toast({
+          title: "Forwarding Failed",
+          description: err instanceof Error ? err.message : "Could not forward zero commission record.",
+          variant: "error",
+        });
+      } finally {
+        setSubmittingAction(false);
+      }
+      return;
+    }
+
+    const inv = selectedBatch.invoices?.[0];
+    if (!inv?.id || !selectedBatch.latest_submission_event_id) {
+      toast({
+        title: "Missing Review Context",
+        description: "Please refresh the commission case before submitting your decision.",
         variant: "error",
       });
       return;
@@ -401,6 +473,10 @@ export function CommissionMakerBucketView() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {selectedBatch.status === "MAKER_REVIEWED" &&
+                selectedBatch.dsa_action === "ACKNOWLEDGED_ZERO_COMMISSION" && (
+                  <Badge tone="slate">Zero Payout</Badge>
+                )}
               <BucketStatusBadge status={selectedBatch.status} />
               {selectedBatch.maker_bucket_status &&
                 selectedBatch.status !== "RETURNED_TO_DSA" &&
@@ -855,6 +931,77 @@ export function CommissionMakerBucketView() {
                 </CardContent>
               </Card>
             )}
+          {/* 6b. Zero Commission Maker Review (Remarks Only, Forward Only — No Checklist) */}
+          {isZeroCommissionAcceptanceCase && (
+            <Card>
+              <CardHeader className="py-3.5 px-5 border-b border-slate-100 flex flex-row items-center justify-between gap-2">
+                <span className="font-semibold text-sm text-slate-900">Zero Commission Maker Review</span>
+                <Badge tone="blue">Zero Payout Acceptance</Badge>
+              </CardHeader>
+              <CardContent className="p-5 space-y-4">
+                {selectedBatch.status === "DSA_ZERO_PAYOUT_ACCEPTED" && latestInvoice && (
+                  <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-xs text-amber-900 flex items-start gap-2.5">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      An unexpected invoice record is associated with this zero-commission batch. Forwarding is
+                      blocked until the discrepancy is reconciled.
+                    </div>
+                  </div>
+                )}
+
+                {isActionableZeroCommissionReview ? (
+                  <div className="space-y-4">
+                    <Field>
+                      <Label className="text-xs font-semibold text-slate-700">Maker Review Remarks *</Label>
+                      <Textarea
+                        rows={3}
+                        maxLength={2000}
+                        placeholder="Enter verification remarks for forwarding this zero commission acceptance to Checker..."
+                        value={makerRemarks}
+                        onChange={(e) => setMakerRemarks(e.target.value)}
+                        disabled={submittingAction}
+                      />
+                    </Field>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2.5">
+                      <Button
+                        type="button"
+                        disabled={!canForwardZeroToChecker || submittingAction}
+                        onClick={() => setConfirmAction("forward-zero")}
+                      >
+                        <Send className="h-4 w-4" /> Forward to Checker
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 md:divide-x md:divide-slate-100 rounded-lg border border-slate-200 bg-slate-50/50 text-xs sm:text-[13px]">
+                    <div className="divide-y divide-slate-100 px-4">
+                      <div className="py-2.5 flex items-center justify-between gap-4">
+                        <span className="text-slate-500">Reviewed By</span>
+                        <span className="font-semibold text-slate-900">
+                          {selectedBatch.maker_reviewed_user?.name || "—"}
+                        </span>
+                      </div>
+                      <div className="py-2.5 flex items-center justify-between gap-4">
+                        <span className="text-slate-500">Reviewed At</span>
+                        <span className="font-medium text-slate-900">
+                          {selectedBatch.maker_reviewed_at ? formatDate(selectedBatch.maker_reviewed_at) : "—"}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="divide-y divide-slate-100 px-4 border-t border-slate-100 md:border-t-0">
+                      <div className="py-2.5 flex items-center justify-between gap-4">
+                        <span className="text-slate-500">Maker Review Remarks</span>
+                        <span className="font-medium text-slate-900 text-right whitespace-pre-wrap">
+                          {selectedBatch.maker_remarks || "—"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
         </div>
 
         {/* Maker Confirmation Dialog */}
@@ -862,16 +1009,20 @@ export function CommissionMakerBucketView() {
           open={Boolean(confirmAction)}
           onClose={() => !submittingAction && setConfirmAction(null)}
           title={
-            confirmAction === "forward"
-              ? `Verify & Forward to Checker — Batch #${selectedBatch.id}`
-              : `Return Invoice to DSA — Batch #${selectedBatch.id}`
+            confirmAction === "forward-zero"
+              ? `Forward Zero Commission to Checker — Batch #${selectedBatch.id}`
+              : confirmAction === "forward"
+                ? `Verify & Forward to Checker — Batch #${selectedBatch.id}`
+                : `Return Invoice to DSA — Batch #${selectedBatch.id}`
           }
         >
           <div className="space-y-4 text-sm text-slate-700">
             <p className="leading-relaxed">
-              {confirmAction === "forward"
-                ? "Are you sure you want to forward this verified DSA commission invoice to the Checker for approval? Please ensure that all invoice details, financial amounts and verification requirements have been reviewed."
-                : "Are you sure you want to return this commission invoice to the DSA for correction? The DSA will be notified and will be required to submit the corrected invoice."}
+              {confirmAction === "forward-zero"
+                ? "Are you sure you want to forward this zero commission acceptance record to the Checker for closure? No invoice or payment will be generated."
+                : confirmAction === "forward"
+                  ? "Are you sure you want to forward this verified DSA commission invoice to the Checker for approval? Please ensure that all invoice details, financial amounts and verification requirements have been reviewed."
+                  : "Are you sure you want to return this commission invoice to the DSA for correction? The DSA will be notified and will be required to submit the corrected invoice."}
             </p>
 
             <div className="rounded-md bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
@@ -894,7 +1045,7 @@ export function CommissionMakerBucketView() {
                 onClick={handleConfirmMakerAction}
                 disabled={submittingAction}
               >
-                {confirmAction === "forward" ? (
+                {confirmAction === "forward" || confirmAction === "forward-zero" ? (
                   <>
                     <CheckCircle2 className="h-4 w-4" />
                     {submittingAction ? "Forwarding..." : "Confirm & Forward"}
@@ -1074,15 +1225,37 @@ export function CommissionMakerBucketView() {
                           <div>
                             <BucketStatusBadge status={c.status} />
                           </div>
-                          <div>
-                            <MakerReviewStatusBadge bucketStatus={c.maker_bucket_status} />
-                          </div>
+                          {c.status === "MAKER_REVIEWED" &&
+                            c.dsa_action === "ACKNOWLEDGED_ZERO_COMMISSION" && (
+                              <div>
+                                <Badge tone="slate">Zero Payout</Badge>
+                              </div>
+                            )}
+                          {c.maker_bucket_status &&
+                            c.status !== "RETURNED_TO_DSA" &&
+                            c.status !== "MAKER_REVIEWED" && (
+                              <div>
+                                <MakerReviewStatusBadge bucketStatus={c.maker_bucket_status} />
+                              </div>
+                            )}
                         </td>
                         <td className="py-3.5 px-3 text-right whitespace-nowrap align-middle">
                           <div className="inline-flex flex-nowrap items-center justify-end gap-1.5">
-                            <Button size="sm" variant="primary" disabled={detailLoading} onClick={() => openDetails(c.id)}>
-                              <Eye className="h-3.5 w-3.5" /> Review
-                            </Button>
+                            {(() => {
+                              const isPendingReview = c.maker_bucket_status === "PENDING_REVIEW";
+                              return (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant={isPendingReview ? "primary" : "outline"}
+                                  disabled={loadingBatchId === c.id}
+                                  onClick={() => openDetails(c.id)}
+                                >
+                                  <Eye className="h-3.5 w-3.5" />{" "}
+                                  {loadingBatchId === c.id ? "Opening..." : isPendingReview ? "Review" : "View"}
+                                </Button>
+                              );
+                            })()}
                             {c.report_path && (
                               <Button size="sm" variant="outline" onClick={() => handleDownloadReport(c)}>
                                 <Download className="h-3.5 w-3.5" /> XLSX

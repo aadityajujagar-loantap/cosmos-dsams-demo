@@ -206,7 +206,7 @@ export interface FinalizedCommission {
   calculated_at: string;
   dsa_notified_at?: string | null;
   notification_status?: "PENDING" | "SENT" | "FAILED" | string;
-  dsa_action?: "APPROVED" | "QUERY_RAISED" | string | null;
+  dsa_action?: "APPROVED" | "ACKNOWLEDGED_ZERO_COMMISSION" | "QUERY_RAISED" | string | null;
   dsa_action_at?: string | null;
   dsa_remarks?: string | null;
   maker_bucket_status?:
@@ -227,6 +227,7 @@ export interface FinalizedCommission {
   return_notified_at?: string | null;
   can_maker_act?: boolean;
   latest_submission_event_id?: number | null;
+  latest_acceptance_event_id?: number | null;
   latest_return_event_id?: number | null;
   has_incomplete_invoice_metadata?: boolean;
   items_count?: number;
