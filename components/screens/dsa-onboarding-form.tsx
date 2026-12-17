@@ -583,6 +583,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
   const [entityName, setEntityName] = useState<string>("");
   const [constitution, setConstitution] = useState<string>("");
   const [natureOfBusiness, setNatureOfBusiness] = useState<string>("");
+  const [dateOfRegistration, setDateOfRegistration] = useState<string>("");
   const [stakeholders, setStakeholders] = useState<Stakeholder[]>([
     {
       stakeholder_type: "",
@@ -1108,6 +1109,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     if (data.entityName !== undefined) setEntityName(data.entityName);
     if (data.constitution !== undefined) setConstitution(data.constitution);
     if (data.natureOfBusiness !== undefined) setNatureOfBusiness(data.natureOfBusiness);
+    if (data.dateOfRegistration !== undefined) setDateOfRegistration(String(data.dateOfRegistration ?? ""));
     if (data.stakeholders) {
       setStakeholders(
         data.stakeholders.map((s: any) => ({
@@ -1460,6 +1462,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     setEntityName("");
     setConstitution("");
     setNatureOfBusiness("");
+    setDateOfRegistration("");
     setStakeholders([
       {
         stakeholder_type: "",
@@ -1748,6 +1751,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         entityName,
         constitution,
         natureOfBusiness,
+        dateOfRegistration,
         stakeholders,
         associateConcerns,
         establishmentYear,
@@ -1823,6 +1827,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
           entityName.trim() ||
           constitution.trim() ||
           natureOfBusiness.trim() ||
+          dateOfRegistration.trim() ||
           mobile.trim() ||
           selfEmail.trim() ||
           email.trim() ||
@@ -1904,6 +1909,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     entityName,
     constitution,
     natureOfBusiness,
+    dateOfRegistration,
     stakeholders,
     associateConcerns,
     establishmentYear,
@@ -2958,6 +2964,10 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
           toast({ title: "Nature of Business Required", description: "Please enter nature of business.", variant: "warning" });
           return false;
         }
+        if (!dateOfRegistration) {
+          toast({ title: "Date of Registration Required", description: "Please enter date of registration.", variant: "warning" });
+          return false;
+        }
         if (!contactPerson.trim()) {
           toast({ title: "Contact Person Required", description: "Key contact person name is mandatory.", variant: "warning" });
           return false;
@@ -3369,6 +3379,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       payload.entity_name = entityName;
       payload.constitution = constitution;
       payload.nature_of_business = natureOfBusiness;
+      payload.date_of_registration = dateOfRegistration;
       const propStk = stakeholders.find((s) => {
         const t = (s.stakeholder_type || "").toLowerCase();
         return t.includes("propriet") || t.includes("proprit");
@@ -4907,6 +4918,23 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                           onChange={(e) => setNatureOfBusiness(e.target.value)}
                           placeholder="Loan Distribution & Financial Services"
                           className="mt-1.5 h-9 bg-white text-sm"
+                        />
+                      </div>
+
+                      <div className="flex flex-col">
+                        <div className="h-5 flex items-center">
+                          <Label htmlFor="date_of_registration" className="text-sm font-bold text-slate-700 leading-none">
+                            Date of Registration *
+                          </Label>
+                        </div>
+                        <DatePicker
+                          id="date_of_registration"
+                          value={dateOfRegistration}
+                          onChange={(e) => setDateOfRegistration(e.target.value)}
+                          max={new Date().toISOString().slice(0, 10)}
+                          placeholder="DD/MM/YYYY"
+                          className="mt-1.5"
+                          required
                         />
                       </div>
 
@@ -6820,6 +6848,12 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                             <td className="w-[25%] bg-white border border-slate-300 p-2.5 text-slate-900">{natureOfBusiness || "N/A"}</td>
                             <td className="w-[25%] bg-slate-50 border border-slate-300 p-2.5 font-bold text-slate-700">Key Contact Person:</td>
                             <td className="w-[25%] bg-white border border-slate-300 p-2.5 font-semibold text-slate-900">{contactPerson || "N/A"}</td>
+                          </tr>
+                          <tr>
+                            <td className="w-[25%] bg-slate-50 border border-slate-300 p-2.5 font-bold text-slate-700">Date of Registration:</td>
+                            <td colSpan={3} className="bg-white border border-slate-300 p-2.5 text-slate-900">
+                              {dateOfRegistration ? formatDate(dateOfRegistration) : "N/A"}
+                            </td>
                           </tr>
                           <tr>
                             <td className="w-[25%] bg-slate-50 border border-slate-300 p-2.5 font-bold text-slate-700">Entity PAN Number:</td>
