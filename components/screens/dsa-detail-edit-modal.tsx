@@ -82,8 +82,18 @@ export function DsaDetailEditModal({
           business_type: dsa.business_type || normalizeConstitution(dsa.constitution || dsa.business_type || ""),
           nature_of_business: dsa.nature_of_business || "",
           registration_no_llpin_cin: dsa.registration_no_llpin_cin || "",
-          date_of_birth: dsa.date_of_birth ? dsa.date_of_birth.substring(0, 10) : "",
-          age: dsa.age || "",
+          ...(isEntity
+            ? {
+                date_of_registration: dsa.date_of_registration
+                  ? String(dsa.date_of_registration).substring(0, 10)
+                  : dsa.date_of_incorporation || dsa.doi
+                    ? String(dsa.date_of_incorporation || dsa.doi).substring(0, 10)
+                    : "",
+              }
+            : {
+                date_of_birth: dsa.date_of_birth ? dsa.date_of_birth.substring(0, 10) : "",
+                age: dsa.age || "",
+              }),
           education_qualification: dsa.education_qualification || "",
           aadhaar_no: dsa.aadhaar_no || "",
         });
@@ -353,6 +363,8 @@ export function DsaDetailEditModal({
           .join(" ");
       } else {
         payload.name = payload.entity_name;
+        delete payload.date_of_birth;
+        delete payload.age;
       }
     }
 
@@ -625,25 +637,15 @@ export function DsaDetailEditModal({
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <Label htmlFor="date_of_birth">Date of Incorporation</Label>
-                    <Input
-                      id="date_of_birth"
-                      type="date"
-                      value={formData.date_of_birth || ""}
-                      onChange={(e) => handleChange("date_of_birth", e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="age">Vintage / Operating Years</Label>
-                    <Input
-                      id="age"
-                      type="number"
-                      value={formData.age || ""}
-                      onChange={(e) => handleChange("age", e.target.value)}
-                    />
-                  </div>
+                <div>
+                  <Label htmlFor="date_of_registration">Date of Registration</Label>
+                  <Input
+                    id="date_of_registration"
+                    type="date"
+                    max={new Date().toISOString().slice(0, 10)}
+                    value={formData.date_of_registration || ""}
+                    onChange={(e) => handleChange("date_of_registration", e.target.value)}
+                  />
                 </div>
               </>
             )}
