@@ -3767,6 +3767,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                       setAadhaarNo("");
                       setDateOfBirth("");
                       setEntityName("");
+                      setDateOfRegistration("");
                       setAddress("");
                       setCity("");
                       setStateName("");
