@@ -26,7 +26,18 @@ export function FinanceDashboard({
   useEffect(() => {
     const roles = authService.getRoles();
     const hasDsaRole = roles.some((r) => (DSA_PORTAL_ROLES as readonly string[]).includes(r));
-    setIsDsa(isAgentPortal || hasDsaRole);
+    const nextIsDsa = isAgentPortal || hasDsaRole;
+    setIsDsa(nextIsDsa);
+
+    if (typeof window !== "undefined") {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      const allowedTabs = nextIsDsa
+        ? ["invoices", "batches", "tds-certificates", "quarterly-form16a"]
+        : ["invoices", "maker-bucket", "periods", "run", "batches", "cbs", "tds-certificates", "quarterly-form16a"];
+      if (tabParam && allowedTabs.includes(tabParam)) {
+        setActiveTab(tabParam);
+      }
+    }
   }, []);
 
   const tabs = isDsa
@@ -59,11 +70,6 @@ export function FinanceDashboard({
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
             {isDsa ? "Commission & Invoicing Portal" : "Commission, Invoicing & CBS Reconciliation"}
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            {isDsa
-              ? "View commission earnings, track invoice approvals, and manage tax details."
-              : "End-to-end loan disbursement matching, slab commission calculation, and payout settlement."}
-          </p>
         </div>
       </div>
 
