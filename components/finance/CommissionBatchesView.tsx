@@ -563,6 +563,10 @@ export function CommissionBatchesView({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {selectedBatch.status === "MAKER_REVIEWED" &&
+                  selectedBatch.dsa_action === "ACKNOWLEDGED_ZERO_COMMISSION" && (
+                    <Badge tone="slate">Zero Payout</Badge>
+                  )}
                 <CommissionStatusBadge status={selectedBatch.status} />
                 {selectedBatch.maker_bucket_status && (
                   <Badge tone="blue">Maker: {formatEventStatus(selectedBatch.maker_bucket_status)}</Badge>
@@ -987,8 +991,16 @@ export function CommissionBatchesView({
                         <td className="py-3.5 px-3 text-right font-bold text-blue-700 whitespace-nowrap tabular-nums align-middle">
                           {formatInr(c.net_payable_amount)}
                         </td>
-                        <td className="py-3.5 px-3 text-center whitespace-nowrap align-middle">
-                          <CommissionStatusBadge status={c.status} />
+                        <td className="py-3.5 px-3 text-center whitespace-nowrap align-middle space-y-1">
+                          <div>
+                            <CommissionStatusBadge status={c.status} />
+                          </div>
+                          {c.status === "MAKER_REVIEWED" &&
+                            c.dsa_action === "ACKNOWLEDGED_ZERO_COMMISSION" && (
+                              <div>
+                                <Badge tone="slate">Zero Payout</Badge>
+                              </div>
+                            )}
                         </td>
                         <td className="py-3.5 px-3 text-right whitespace-nowrap align-middle">
                           <div className="inline-flex flex-nowrap items-center justify-end gap-1.5">

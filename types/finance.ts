@@ -195,7 +195,7 @@ export interface FinalizedCommission {
   calculated_at: string;
   dsa_notified_at?: string | null;
   notification_status?: "PENDING" | "SENT" | "FAILED" | string;
-  dsa_action?: "APPROVED" | "QUERY_RAISED" | string | null;
+  dsa_action?: "APPROVED" | "ACKNOWLEDGED_ZERO_COMMISSION" | "QUERY_RAISED" | string | null;
   dsa_action_at?: string | null;
   dsa_remarks?: string | null;
   maker_bucket_status?: "PENDING_REVIEW" | "IN_REVIEW" | "FORWARDED_TO_CHECKER" | "RETURNED_TO_DSA" | "COMPLETED" | string | null;
