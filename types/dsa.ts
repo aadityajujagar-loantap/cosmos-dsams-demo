@@ -154,6 +154,7 @@ export interface Dsa {
   constitution?: string | null;
   nature_of_business?: string | null;
   registration_no_llpin_cin?: string | null;
+  date_of_registration?: string | null;
   establishment_year?: number | string | null;
   gst_applicable?: boolean | null;
   business_license_type?: string | null;
