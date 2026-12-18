@@ -187,6 +187,33 @@ export const financeApi = {
     });
   },
 
+  async makerResolveQuery(
+    id: number,
+    data: {
+      remarks: string;
+      expected_query_event_id: number;
+    },
+  ): Promise<
+    ApiResponse<{
+      commission: FinalizedCommission;
+      notification_sent: boolean;
+      notification_status: string;
+      notification_error?: string | null;
+    }>
+  > {
+    return request<
+      ApiResponse<{
+        commission: FinalizedCommission;
+        notification_sent: boolean;
+        notification_status: string;
+        notification_error?: string | null;
+      }>
+    >(`v1/commissions/${id}/maker-resolve-query`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
   // ── DSA Invoices ───────────────────────────────────────────────────────────────
   async generateDsaInvoices(data: {
     period_id: number;

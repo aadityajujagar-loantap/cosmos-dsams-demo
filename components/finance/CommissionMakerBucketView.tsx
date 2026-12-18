@@ -89,6 +89,8 @@ const formatEventStatus = (status?: string | null): string => {
 
 function BucketStatusBadge({ status }: { status: CommissionStatus | string }) {
   switch (status) {
+    case "PENDING_DSA_REVIEW":
+      return <Badge tone="amber">Pending DSA Review</Badge>;
     case "DSA_APPROVED":
       return <Badge tone="green">DSA Approved</Badge>;
     case "MAKER_REVIEWED":
@@ -112,6 +114,8 @@ function MakerReviewStatusBadge({ bucketStatus }: { bucketStatus?: string | null
       return <Badge tone="blue">Forwarded to Checker</Badge>;
     case "RETURNED_TO_DSA":
       return <Badge tone="rose">Returned to DSA</Badge>;
+    case "QUERY_REVERTED":
+      return <Badge tone="blue">Query Reverted</Badge>;
     default:
       return <Badge tone="slate">{formatEventStatus(bucketStatus) || "—"}</Badge>;
   }
@@ -125,6 +129,7 @@ export function CommissionMakerBucketView() {
     dsa_approved_count: 0,
     dsa_zero_payout_accepted_count: 0,
     dsa_query_raised_count: 0,
+    query_reverted_count: 0,
     forwarded_to_checker_count: 0,
     returned_to_dsa_count: 0,
   });
@@ -138,7 +143,9 @@ export function CommissionMakerBucketView() {
   // Maker Verification Checklist & Remarks state
   const [checklist, setChecklist] = useState<MakerVerificationChecklist>(createEmptyChecklist);
   const [makerRemarks, setMakerRemarks] = useState<string>("");
-  const [confirmAction, setConfirmAction] = useState<"forward" | "return" | "forward-zero" | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    "forward" | "return" | "forward-zero" | "resolve-query" | null
+  >(null);
   const [submittingAction, setSubmittingAction] = useState(false);
 
   const loadBucket = useCallback(async () => {
@@ -170,7 +177,9 @@ export function CommissionMakerBucketView() {
 
   const syncReviewFormState = (commission: FinalizedCommission) => {
     if (
-      (commission.status === "DSA_APPROVED" || commission.status === "DSA_ZERO_PAYOUT_ACCEPTED") &&
+      (commission.status === "DSA_APPROVED" ||
+        commission.status === "DSA_ZERO_PAYOUT_ACCEPTED" ||
+        commission.status === "DSA_QUERY_RAISED") &&
       commission.maker_bucket_status === "PENDING_REVIEW"
     ) {
       setChecklist(createEmptyChecklist());
@@ -337,6 +346,26 @@ export function CommissionMakerBucketView() {
     isActionableZeroCommissionReview && trimmedRemarks.length > 0 && trimmedRemarks.length <= 2000,
   );
 
+  const isDsaQueryCase = Boolean(
+    selectedBatch &&
+      (selectedBatch.status === "DSA_QUERY_RAISED" ||
+        selectedBatch.maker_bucket_status === "QUERY_REVERTED" ||
+        (selectedBatch.status === "PENDING_DSA_REVIEW" && selectedBatch.dsa_action === "QUERY_RAISED")),
+  );
+
+  const isActionableQueryReview = Boolean(
+    selectedBatch &&
+      selectedBatch.can_maker_act &&
+      selectedBatch.status === "DSA_QUERY_RAISED" &&
+      selectedBatch.maker_bucket_status === "PENDING_REVIEW" &&
+      selectedBatch.dsa_action === "QUERY_RAISED" &&
+      selectedBatch.latest_query_event_id,
+  );
+
+  const canResolveQuery = Boolean(
+    isActionableQueryReview && trimmedRemarks.length > 0 && trimmedRemarks.length <= 2000,
+  );
+
   const handleConfirmMakerAction = async () => {
     if (!selectedBatch || !confirmAction || submittingAction) return;
 
@@ -379,6 +408,46 @@ export function CommissionMakerBucketView() {
         toast({
           title: "Forwarding Failed",
           description: err instanceof Error ? err.message : "Could not forward zero commission record.",
+          variant: "error",
+        });
+      } finally {
+        setSubmittingAction(false);
+      }
+      return;
+    }
+
+    if (confirmAction === "resolve-query") {
+      if (!selectedBatch.latest_query_event_id) {
+        toast({
+          title: "Missing Query Context",
+          description: "Please refresh the commission case before submitting your reply.",
+          variant: "error",
+        });
+        return;
+      }
+
+      setSubmittingAction(true);
+      try {
+        const res = await financeApi.makerResolveQuery(selectedBatch.id, {
+          remarks: trimmedRemarks,
+          expected_query_event_id: selectedBatch.latest_query_event_id,
+        });
+        const notifySent = res.data.notification_sent;
+        toast({
+          title: notifySent ? "Query Reverted & DSA Emailed" : "Query Reverted to DSA",
+          description: notifySent
+            ? `Batch #${selectedBatch.id} has been reverted to DSA review and notification email was sent.`
+            : `Batch #${selectedBatch.id} was reverted to DSA review, but email delivery failed (${res.data.notification_error || "mail error"}).`,
+          variant: notifySent ? "success" : "warning",
+        });
+        setSelectedBatch(res.data.commission);
+        syncReviewFormState(res.data.commission);
+        setConfirmAction(null);
+        await loadBucket();
+      } catch (err: unknown) {
+        toast({
+          title: "Query Revert Failed",
+          description: err instanceof Error ? err.message : "Could not revert DSA query.",
           variant: "error",
         });
       } finally {
@@ -1002,6 +1071,114 @@ export function CommissionMakerBucketView() {
               </CardContent>
             </Card>
           )}
+          {/* 6c. DSA Query Review & Resolution (No Checklist, Reply & Revert Only) */}
+          {isDsaQueryCase && (
+            <Card>
+              <CardHeader className="py-3.5 px-5 border-b border-slate-100 flex flex-row items-center justify-between gap-2">
+                <span className="font-semibold text-sm text-slate-900">DSA Query Review &amp; Resolution</span>
+                <Badge tone={selectedBatch.status === "DSA_QUERY_RAISED" ? "rose" : "blue"}>
+                  {selectedBatch.status === "DSA_QUERY_RAISED"
+                    ? "Pending Maker Response"
+                    : "Query Reverted — Awaiting DSA"}
+                </Badge>
+              </CardHeader>
+              <CardContent className="p-5 space-y-4">
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 text-xs sm:text-[13px] space-y-1.5">
+                  <div className="font-semibold text-slate-700 uppercase text-[11px] tracking-wide">
+                    Original DSA Query
+                  </div>
+                  <div className="text-slate-900 whitespace-pre-wrap leading-relaxed">
+                    {selectedBatch.dsa_remarks || "—"}
+                  </div>
+                  {selectedBatch.dsa_action_at && (
+                    <div className="text-[11px] text-slate-500 pt-1">
+                      Raised on {formatDate(selectedBatch.dsa_action_at)}
+                    </div>
+                  )}
+                </div>
+
+                {isActionableQueryReview ? (
+                  <div className="space-y-4">
+                    <Field>
+                      <Label className="text-xs font-semibold text-slate-700">
+                        Maker Resolution Remarks *
+                      </Label>
+                      <Textarea
+                        rows={4}
+                        maxLength={2000}
+                        placeholder="Enter your clarification/response for the DSA (e.g., missed CBS disbursements will be considered in next month once marked disbursed)..."
+                        value={makerRemarks}
+                        onChange={(e) => setMakerRemarks(e.target.value)}
+                        disabled={submittingAction}
+                      />
+                      <div className="text-[11px] text-slate-500 text-right mt-1">
+                        {makerRemarks.trim().length} / 2000
+                      </div>
+                    </Field>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2.5">
+                      <Button
+                        type="button"
+                        disabled={!canResolveQuery || submittingAction}
+                        onClick={() => setConfirmAction("resolve-query")}
+                      >
+                        <RotateCcw className="h-4 w-4" /> Reply &amp; Revert to DSA
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 md:divide-x md:divide-slate-100 rounded-lg border border-slate-200 bg-slate-50/50 text-xs sm:text-[13px]">
+                      <div className="divide-y divide-slate-100 px-4">
+                        <div className="py-2.5 flex items-center justify-between gap-4">
+                          <span className="text-slate-500">Replied By</span>
+                          <span className="font-semibold text-slate-900">
+                            {selectedBatch.maker_reviewed_user?.name || "—"}
+                          </span>
+                        </div>
+                        <div className="py-2.5 flex items-center justify-between gap-4">
+                          <span className="text-slate-500">Replied At</span>
+                          <span className="font-medium text-slate-900">
+                            {selectedBatch.maker_reviewed_at ? formatDate(selectedBatch.maker_reviewed_at) : "—"}
+                          </span>
+                        </div>
+                        {selectedBatch.return_notification_status && (
+                          <div className="py-2.5 flex items-center justify-between gap-4">
+                            <span className="text-slate-500">Email Notification</span>
+                            <Badge
+                              tone={
+                                selectedBatch.return_notification_status === "SENT"
+                                  ? "green"
+                                  : selectedBatch.return_notification_status === "FAILED"
+                                    ? "rose"
+                                    : "amber"
+                              }
+                            >
+                              {selectedBatch.return_notification_status}
+                            </Badge>
+                          </div>
+                        )}
+                      </div>
+                      <div className="divide-y divide-slate-100 px-4 border-t border-slate-100 md:border-t-0">
+                        <div className="py-2.5 flex flex-col gap-1">
+                          <span className="text-slate-500">Maker Resolution Remarks</span>
+                          <span className="font-medium text-slate-900 whitespace-pre-wrap">
+                            {selectedBatch.maker_remarks || "—"}
+                          </span>
+                        </div>
+                        {selectedBatch.return_notification_status === "FAILED" &&
+                          selectedBatch.return_notification_error && (
+                            <div className="py-2.5 text-xs text-rose-700">
+                              Notification Error: {selectedBatch.return_notification_error}
+                            </div>
+                          )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
         </div>
 
         {/* Maker Confirmation Dialog */}
@@ -1013,7 +1190,9 @@ export function CommissionMakerBucketView() {
               ? `Forward Zero Commission to Checker — Batch #${selectedBatch.id}`
               : confirmAction === "forward"
                 ? `Verify & Forward to Checker — Batch #${selectedBatch.id}`
-                : `Return Invoice to DSA — Batch #${selectedBatch.id}`
+                : confirmAction === "resolve-query"
+                  ? `Reply & Revert Query to DSA — Batch #${selectedBatch.id}`
+                  : `Return Invoice to DSA — Batch #${selectedBatch.id}`
           }
         >
           <div className="space-y-4 text-sm text-slate-700">
@@ -1022,7 +1201,9 @@ export function CommissionMakerBucketView() {
                 ? "Are you sure you want to forward this zero commission acceptance record to the Checker for closure? No invoice or payment will be generated."
                 : confirmAction === "forward"
                   ? "Are you sure you want to forward this verified DSA commission invoice to the Checker for approval? Please ensure that all invoice details, financial amounts and verification requirements have been reviewed."
-                  : "Are you sure you want to return this commission invoice to the DSA for correction? The DSA will be notified and will be required to submit the corrected invoice."}
+                  : confirmAction === "resolve-query"
+                    ? "Are you sure you want to send this response and revert the commission batch to the DSA for approval? An email notification will be sent to the DSA, and the batch will remain in the Maker Bucket awaiting DSA approval."
+                    : "Are you sure you want to return this commission invoice to the DSA for correction? The DSA will be notified and will be required to submit the corrected invoice."}
             </p>
 
             <div className="rounded-md bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
@@ -1049,6 +1230,11 @@ export function CommissionMakerBucketView() {
                   <>
                     <CheckCircle2 className="h-4 w-4" />
                     {submittingAction ? "Forwarding..." : "Confirm & Forward"}
+                  </>
+                ) : confirmAction === "resolve-query" ? (
+                  <>
+                    <RotateCcw className="h-4 w-4" />
+                    {submittingAction ? "Reverting..." : "Confirm Reply & Revert"}
                   </>
                 ) : (
                   <>
@@ -1114,6 +1300,15 @@ export function CommissionMakerBucketView() {
         <Card>
           <CardContent className="p-4 flex items-center justify-between gap-3">
             <div>
+              <p className="text-xs font-medium text-slate-500 uppercase">Query Reverted — Awaiting DSA</p>
+              <p className="text-2xl font-bold text-sky-700 mt-1">{counts.query_reverted_count ?? 0}</p>
+            </div>
+            <Badge tone="blue">Query Reverted</Badge>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4 flex items-center justify-between gap-3">
+            <div>
               <p className="text-xs font-medium text-slate-500 uppercase">Forwarded to Checker</p>
               <p className="text-2xl font-bold text-indigo-700 mt-1">{counts.forwarded_to_checker_count ?? 0}</p>
             </div>
@@ -1144,6 +1339,7 @@ export function CommissionMakerBucketView() {
               <option value="RETURNED_TO_DSA">Returned to DSA</option>
               <option value="DSA_ZERO_PAYOUT_ACCEPTED">Zero Payout Accepted</option>
               <option value="DSA_QUERY_RAISED">DSA Query Raised</option>
+              <option value="QUERY_REVERTED">Query Reverted — Awaiting DSA</option>
             </Select>
           </div>
           <div className="flex-1">

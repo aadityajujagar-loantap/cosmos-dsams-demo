@@ -177,7 +177,9 @@ export function CommissionBatchesView({
                         {Number(c.net_payable_amount ?? 0) > 0 &&
                           c.status !== "DSA_ZERO_PAYOUT_ACCEPTED" &&
                           c.status !== "COMPLETED_ZERO_PAYOUT" &&
-                          c.status !== "DSA_QUERY_RAISED" && (
+                          c.status !== "DSA_QUERY_RAISED" &&
+                          c.status !== "RETURNED_TO_DSA" &&
+                          !(c.status === "PENDING_DSA_REVIEW" && c.maker_bucket_status === "QUERY_REVERTED") && (
                             <Button
                               size="sm"
                               disabled={generatingForId === c.id}

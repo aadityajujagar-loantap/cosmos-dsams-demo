@@ -214,6 +214,7 @@ export interface FinalizedCommission {
     | "IN_REVIEW"
     | "FORWARDED_TO_CHECKER"
     | "RETURNED_TO_DSA"
+    | "QUERY_REVERTED"
     | "COMPLETED"
     | string
     | null;
@@ -228,7 +229,9 @@ export interface FinalizedCommission {
   can_maker_act?: boolean;
   latest_submission_event_id?: number | null;
   latest_acceptance_event_id?: number | null;
+  latest_query_event_id?: number | null;
   latest_return_event_id?: number | null;
+  has_resolved_query?: boolean;
   has_incomplete_invoice_metadata?: boolean;
   items_count?: number;
   items?: CommissionLineItem[];
@@ -285,6 +288,7 @@ export interface MakerBucketResponse {
     dsa_approved_count: number;
     dsa_zero_payout_accepted_count?: number;
     dsa_query_raised_count: number;
+    query_reverted_count?: number;
     forwarded_to_checker_count?: number;
     returned_to_dsa_count?: number;
   };
