@@ -506,6 +506,9 @@ export function CommissionBatchesView({
   const canDsaAct = (batch: FinalizedCommission) =>
     isDsaUser && (batch.status === "COMPUTED" || batch.status === "PENDING_DSA_REVIEW");
 
+  const canDsaRaiseQuery = (batch: FinalizedCommission) =>
+    canDsaAct(batch) && batch.maker_bucket_status !== "QUERY_REVERTED" && !batch.has_resolved_query;
+
   const canDsaResubmit = (batch: FinalizedCommission) =>
     isDsaUser && batch.status === "RETURNED_TO_DSA";
 
@@ -546,9 +549,11 @@ export function CommissionBatchesView({
                         <CheckCircle2 className="h-3.5 w-3.5" /> Accept (No Commission)
                       </Button>
                     )}
-                    <Button size="sm" variant="outline" onClick={() => openQueryModal(selectedBatch)}>
-                      <HelpCircle className="h-3.5 w-3.5" /> Raise Query
-                    </Button>
+                    {canDsaRaiseQuery(selectedBatch) && (
+                      <Button size="sm" variant="outline" onClick={() => openQueryModal(selectedBatch)}>
+                        <HelpCircle className="h-3.5 w-3.5" /> Raise Query
+                      </Button>
+                    )}
                   </>
                 )}
               </div>
@@ -820,6 +825,65 @@ export function CommissionBatchesView({
             </Card>
           )}
 
+          {/* 5b. Bank Maker Query Response (When reverted from DSA query for approval) */}
+          {selectedBatch.status === "PENDING_DSA_REVIEW" &&
+            selectedBatch.maker_bucket_status === "QUERY_REVERTED" && (
+              <Card className="border-blue-300 bg-blue-50/40">
+                <CardHeader className="py-3.5 px-5 border-b border-blue-200 bg-blue-50 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-sm text-blue-900 flex items-center gap-2">
+                    <HelpCircle className="h-4 w-4 text-blue-600" />
+                    Bank Maker Query Response — Action Required
+                  </span>
+                  {selectedBatch.maker_reviewed_at && (
+                    <span className="text-xs font-medium text-blue-800">
+                      Responded on {formatDate(selectedBatch.maker_reviewed_at)}
+                    </span>
+                  )}
+                </CardHeader>
+                <CardContent className="p-5 space-y-4 text-xs sm:text-[13px]">
+                  <div className="divide-y divide-blue-200/70 rounded-lg border border-blue-200 bg-white px-4">
+                    <div className="py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                      <span className="text-slate-500 font-medium shrink-0">Your Original Query</span>
+                      <span className="text-slate-700 sm:text-right whitespace-pre-wrap">
+                        {selectedBatch.dsa_remarks || "—"}
+                      </span>
+                    </div>
+                    <div className="py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                      <span className="text-slate-500 font-medium shrink-0">Bank Maker Response</span>
+                      <span className="font-semibold text-slate-900 sm:text-right whitespace-pre-wrap">
+                        {selectedBatch.maker_remarks || "—"}
+                      </span>
+                    </div>
+                    <div className="py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                      <span className="text-slate-500 font-medium shrink-0">Status</span>
+                      <Badge tone="blue">Query Reverted — Awaiting DSA Approval</Badge>
+                    </div>
+                    <div className="py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                      <span className="text-slate-500 font-medium shrink-0">Next Step</span>
+                      <span className="text-slate-700 sm:text-right">
+                        {hasPositivePayout(selectedBatch)
+                          ? "Review the Bank Maker's response and approve the commission statement by entering your invoice details and uploading your signed tax invoice."
+                          : "Review the Bank Maker's response and accept the zero-commission statement."}
+                      </span>
+                    </div>
+                  </div>
+                  {canDsaAct(selectedBatch) && (
+                    <div className="flex justify-end">
+                      {hasPositivePayout(selectedBatch) ? (
+                        <Button size="sm" onClick={() => openApproveModal(selectedBatch)}>
+                          <Upload className="h-4 w-4" /> Approve &amp; Invoice
+                        </Button>
+                      ) : (
+                        <Button size="sm" onClick={() => openZeroModal(selectedBatch)}>
+                          <CheckCircle2 className="h-4 w-4" /> Accept (No Commission)
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
           {/* 6. Invoice Returned for Correction (Moved to end of page) */}
           {selectedBatch.status === "RETURNED_TO_DSA" && (
             <Card className="border-amber-300 bg-amber-50/40">
@@ -1001,6 +1065,12 @@ export function CommissionBatchesView({
                                 <Badge tone="slate">Zero Payout</Badge>
                               </div>
                             )}
+                          {c.status === "PENDING_DSA_REVIEW" &&
+                            c.maker_bucket_status === "QUERY_REVERTED" && (
+                              <div>
+                                <Badge tone="blue">Query Reverted</Badge>
+                              </div>
+                            )}
                         </td>
                         <td className="py-3.5 px-3 text-right whitespace-nowrap align-middle">
                           <div className="inline-flex flex-nowrap items-center justify-end gap-1.5">
@@ -1023,9 +1093,11 @@ export function CommissionBatchesView({
                                     <CheckCircle2 className="h-3.5 w-3.5" /> Accept (No Commission)
                                   </Button>
                                 )}
-                                <Button size="sm" variant="outline" onClick={() => openQueryModal(c)}>
-                                  <HelpCircle className="h-3.5 w-3.5" /> Raise Query
-                                </Button>
+                                {canDsaRaiseQuery(c) && (
+                                  <Button size="sm" variant="outline" onClick={() => openQueryModal(c)}>
+                                    <HelpCircle className="h-3.5 w-3.5" /> Raise Query
+                                  </Button>
+                                )}
                               </>
                             )}
                             {canDsaResubmit(c) && (

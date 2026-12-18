@@ -198,11 +198,12 @@ export interface FinalizedCommission {
   dsa_action?: "APPROVED" | "ACKNOWLEDGED_ZERO_COMMISSION" | "QUERY_RAISED" | string | null;
   dsa_action_at?: string | null;
   dsa_remarks?: string | null;
-  maker_bucket_status?: "PENDING_REVIEW" | "IN_REVIEW" | "FORWARDED_TO_CHECKER" | "RETURNED_TO_DSA" | "COMPLETED" | string | null;
+  maker_bucket_status?: "PENDING_REVIEW" | "IN_REVIEW" | "FORWARDED_TO_CHECKER" | "RETURNED_TO_DSA" | "QUERY_REVERTED" | "COMPLETED" | string | null;
   maker_bucket_entered_at?: string | null;
   maker_reviewed_at?: string | null;
   maker_remarks?: string | null;
   latest_return_event_id?: number | null;
+  has_resolved_query?: boolean;
   items_count?: number;
   items?: CommissionLineItem[];
   invoices?: DsaInvoice[];
