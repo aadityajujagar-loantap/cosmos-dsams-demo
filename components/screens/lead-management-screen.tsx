@@ -67,7 +67,7 @@ import {
 } from "@/apis/lead";
 import { fetchLoanProducts, fetchLoanTypesByProduct, getMasterValues, verifyPanAdvance, fetchBranchesDropdown, fetchDsasDropdown } from "@/apis/admin";
 import { PageHeader } from "@/components/module";
-import { Button, Card, CardContent, CardHeader, Modal, StatusBadge, Tabs, Input, Select, Label } from "@/components/ui/primitives";
+import { Button, Card, CardContent, CardHeader, Modal, StatusBadge, Tabs, Input, Select, Label, DatePicker } from "@/components/ui/primitives";
 import { useMockStore } from "@/lib/store";
 import { useToast } from "@/components/ui/toast";
 import { formatCurrency, formatDate, parseDobToIso, calculateAgeFromDob, cn, formatStatusLabel } from "@/lib/utils";
@@ -2445,10 +2445,10 @@ const setFilters = (newFilters: {
                               Date of Birth <span className="text-rose-500 font-bold">*</span>
                             </Label>
                           </div>
-                          <Input
-                            type="date"
+                          <DatePicker
                             required
                             value={createForm.dob || ""}
+                            max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
                             onChange={(e) => {
                               const dobVal = e.target.value;
                               const ageVal = calculateAgeFromDob(dobVal);
@@ -2457,7 +2457,7 @@ const setFilters = (newFilters: {
                               setPanMeta(null);
                               setPanMessage(null);
                             }}
-                            className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
+                            className="mt-1.5"
                           />
                         </div>
                         <div className="flex flex-col">
@@ -4238,11 +4238,10 @@ const setFilters = (newFilters: {
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                     Date of Birth (DOB)
                   </label>
-                  <input
-                    type="date"
+                  <DatePicker
                     value={editForm.dob ? parseDobToIso(editForm.dob) : ""}
+                    max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
                     onChange={(e) => setEditForm({ ...editForm, dob: e.target.value })}
-                    className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-900 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all cursor-pointer"
                   />
                 </div>
               </div>
@@ -4364,11 +4363,10 @@ const setFilters = (newFilters: {
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                     Date of Incorporation (DOI)
                   </label>
-                  <input
-                    type="date"
+                  <DatePicker
                     value={editForm.doi ? parseDobToIso(editForm.doi) : ""}
+                    max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
                     onChange={(e) => setEditForm({ ...editForm, doi: e.target.value })}
-                    className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-900 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all cursor-pointer"
                   />
                 </div>
               </div>
