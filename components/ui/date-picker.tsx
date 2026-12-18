@@ -7,7 +7,7 @@ import React, {
   useMemo,
   forwardRef,
 } from "react";
-import { Calendar, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface DatePickerProps {
@@ -59,6 +59,129 @@ function displayToIso(display: string): string | null {
   if (day > maxDays) return null;
 
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function toLocalIso(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+interface SearchableHeaderDropdownProps {
+  value: number;
+  options: Array<{ value: number; label: string }>;
+  onChange: (value: number) => void;
+  searchPlaceholder: string;
+  inputMode?: "text" | "numeric";
+  widthClass?: string;
+}
+
+function SearchableHeaderDropdown({
+  value,
+  options,
+  onChange,
+  searchPlaceholder,
+  inputMode = "text",
+  widthClass = "w-28",
+}: SearchableHeaderDropdownProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const selectedLabel = options.find((opt) => opt.value === value)?.label ?? String(value);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((opt) => opt.label.toLowerCase().includes(q));
+  }, [options, query]);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    const frame = window.requestAnimationFrame(() => searchInputRef.current?.focus());
+    const handleOutside = (e: MouseEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener("mousedown", handleOutside);
+    };
+  }, [open]);
+
+  const commitSelection = (val: number) => {
+    onChange(val);
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative" ref={wrapperRef}>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((prev) => !prev);
+        }}
+        className="flex h-7 items-center gap-1 rounded border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-800 hover:border-slate-300 focus:border-blue-500 focus:outline-none"
+      >
+        <span>{selectedLabel}</span>
+        <ChevronDown className="h-3 w-3 text-slate-400" />
+      </button>
+
+      {open && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={cn(
+            "absolute left-0 top-8 z-[60] rounded-lg border border-slate-200 bg-white p-1.5 shadow-lg",
+            widthClass
+          )}
+        >
+          <input
+            ref={searchInputRef}
+            type="text"
+            inputMode={inputMode}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setOpen(false);
+              } else if (e.key === "Enter" && filtered.length > 0) {
+                e.preventDefault();
+                e.stopPropagation();
+                commitSelection(filtered[0].value);
+              }
+            }}
+            placeholder={searchPlaceholder}
+            className="mb-1 h-7 w-full rounded border border-slate-200 bg-slate-50 px-2 text-xs text-slate-900 outline-none focus:border-blue-500 focus:bg-white"
+          />
+          <div className="max-h-40 overflow-y-auto space-y-0.5">
+            {filtered.length === 0 ? (
+              <div className="px-2 py-1.5 text-[11px] text-slate-400">No match</div>
+            ) : (
+              filtered.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => commitSelection(opt.value)}
+                  className={cn(
+                    "w-full rounded px-2 py-1 text-left text-xs transition",
+                    opt.value === value
+                      ? "bg-blue-600 font-semibold text-white"
+                      : "text-slate-700 hover:bg-slate-100"
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function DatePicker(
@@ -180,7 +303,7 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
 
   // Direct typing handler
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    let raw = e.target.value.replace(/[^\d/]/g, "");
+    let raw = e.target.value.replace(/-/g, "/").replace(/[^\d/]/g, "");
 
     // Auto-insert slashes
     if (raw.length === 2 && !raw.includes("/") && inputText.length < raw.length) {
@@ -196,9 +319,21 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
     if (parsedIso) {
       if (min && parsedIso < min) return;
       if (max && parsedIso > max) return;
+      const parts = parsedIso.split("-");
+      setViewYear(parseInt(parts[0], 10));
+      setViewMonth(parseInt(parts[1], 10) - 1);
       emitChange(parsedIso);
     } else if (raw === "") {
       emitChange("");
+    }
+  };
+
+  const handleInputBlur = () => {
+    if (!inputText) return;
+    const parsedIso = displayToIso(inputText);
+    const outOfRange = Boolean(parsedIso && ((min && parsedIso < min) || (max && parsedIso > max)));
+    if (!parsedIso || outOfRange) {
+      setInputText(isoToDisplay(isoValue));
     }
   };
 
@@ -273,14 +408,22 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
     setIsOpen(false);
   };
 
+  const todayIso = toLocalIso(today);
+
   const handleTodayClick = () => {
-    const todayIso = today.toISOString().slice(0, 10);
     if (min && todayIso < min) return;
     if (max && todayIso > max) return;
     handleSelectDate(todayIso);
   };
 
-  const todayIso = today.toISOString().slice(0, 10);
+  const monthOptions = useMemo(
+    () => MONTH_NAMES.map((mName, idx) => ({ value: idx, label: mName })),
+    []
+  );
+  const yearOptions = useMemo(
+    () => years.map((y) => ({ value: y, label: String(y) })),
+    [years]
+  );
 
   return (
     <div className={cn("relative w-full", className)} ref={containerRef}>
@@ -303,6 +446,7 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
           placeholder={placeholder}
           value={inputText}
           onChange={handleInputChange}
+          onBlur={handleInputBlur}
           onClick={() => {
             if (!disabled) setIsOpen(true);
           }}
@@ -353,29 +497,22 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
             </button>
 
             <div className="flex items-center gap-1.5">
-              <select
+              <SearchableHeaderDropdown
                 value={viewMonth}
-                onChange={(e) => setViewMonth(parseInt(e.target.value, 10))}
-                className="h-7 rounded border border-slate-200 bg-white px-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500"
-              >
-                {MONTH_NAMES.map((name, idx) => (
-                  <option key={name} value={idx}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+                options={monthOptions}
+                onChange={setViewMonth}
+                searchPlaceholder="Search month..."
+                widthClass="w-32"
+              />
 
-              <select
+              <SearchableHeaderDropdown
                 value={viewYear}
-                onChange={(e) => setViewYear(parseInt(e.target.value, 10))}
-                className="h-7 rounded border border-slate-200 bg-white px-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500"
-              >
-                {years.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
+                options={yearOptions}
+                onChange={setViewYear}
+                searchPlaceholder="Search year..."
+                inputMode="numeric"
+                widthClass="w-24"
+              />
             </div>
 
             <button
