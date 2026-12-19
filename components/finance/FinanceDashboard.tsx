@@ -8,37 +8,81 @@ import { CommissionPeriodsView } from "@/components/finance/CommissionPeriodsVie
 import { CommissionRunView } from "@/components/finance/CommissionRunView";
 import { CommissionBatchesView } from "@/components/finance/CommissionBatchesView";
 import { CommissionMakerBucketView } from "@/components/finance/CommissionMakerBucketView";
+import { CommissionCheckerBucketView } from "@/components/finance/CommissionCheckerBucketView";
 import { InvoicesView } from "@/components/finance/InvoicesView";
 import { CbsReconciliationView } from "@/components/finance/CbsReconciliationView";
 import { LowerTdsCertificatesView } from "@/components/finance/LowerTdsCertificatesView";
 import { QuarterlyTdsCertificatesView } from "@/components/finance/QuarterlyTdsCertificatesView";
 import type { CommissionPeriod } from "@/types/finance";
 
+const MAKER_TAB_ROLES = [
+  "maker", "bank_maker", "branch maker", "sub-region maker", "sub_region_maker",
+  "finance maker", "finance_maker", "dsa maker", "level_1_maker",
+  "admin", "super_admin", "super admin",
+  "ho_credit_officer", "ho credit officer", "ho_credit_head", "ho credit head",
+];
+
+const CHECKER_TAB_ROLES = [
+  "checker", "bank_checker", "branch checker", "sub-region checker", "sub_region_checker",
+  "finance checker", "finance_checker", "level_2_checker",
+  "admin", "super_admin", "super admin",
+  "ho_credit_officer", "ho credit officer", "ho_credit_head", "ho credit head",
+];
+
 export function FinanceDashboard({
   initialTab = "invoices",
 }: {
-  initialTab?: "periods" | "run" | "batches" | "maker-bucket" | "invoices" | "cbs" | "tds-certificates" | "quarterly-form16a";
+  initialTab?:
+    | "periods"
+    | "run"
+    | "batches"
+    | "maker-bucket"
+    | "checker-bucket"
+    | "invoices"
+    | "cbs"
+    | "tds-certificates"
+    | "quarterly-form16a";
 }) {
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [selectedPeriodForRun, setSelectedPeriodForRun] = useState<CommissionPeriod | null>(null);
   const [isDsa, setIsDsa] = useState(isAgentPortal);
+  const [canSeeMakerTab, setCanSeeMakerTab] = useState(true);
+  const [canSeeCheckerTab, setCanSeeCheckerTab] = useState(false);
 
   useEffect(() => {
     const roles = authService.getRoles();
+    const normalizedRoles = roles.map((r) => r.trim().toLowerCase());
     const hasDsaRole = roles.some((r) => (DSA_PORTAL_ROLES as readonly string[]).includes(r));
     const nextIsDsa = isAgentPortal || hasDsaRole;
     setIsDsa(nextIsDsa);
+
+    const hasMakerTab = !nextIsDsa && normalizedRoles.some((r) => MAKER_TAB_ROLES.includes(r));
+    const hasCheckerTab = !nextIsDsa && normalizedRoles.some((r) => CHECKER_TAB_ROLES.includes(r));
+    setCanSeeMakerTab(hasMakerTab || (!hasCheckerTab && !nextIsDsa));
+    setCanSeeCheckerTab(hasCheckerTab);
 
     if (typeof window !== "undefined") {
       const tabParam = new URLSearchParams(window.location.search).get("tab");
       const allowedTabs = nextIsDsa
         ? ["invoices", "batches", "tds-certificates", "quarterly-form16a"]
-        : ["invoices", "maker-bucket", "periods", "run", "batches", "cbs", "tds-certificates", "quarterly-form16a"];
+        : [
+            "invoices",
+            ...(hasMakerTab || (!hasCheckerTab && !nextIsDsa) ? ["maker-bucket"] : []),
+            ...(hasCheckerTab ? ["checker-bucket"] : []),
+            "periods",
+            "run",
+            "batches",
+            "cbs",
+            "tds-certificates",
+            "quarterly-form16a",
+          ];
       if (tabParam && allowedTabs.includes(tabParam)) {
         setActiveTab(tabParam);
+      } else if (!allowedTabs.includes(initialTab)) {
+        setActiveTab(hasCheckerTab && !hasMakerTab ? "checker-bucket" : "invoices");
       }
     }
-  }, []);
+  }, [initialTab]);
 
   const tabs = isDsa
     ? [
@@ -49,7 +93,8 @@ export function FinanceDashboard({
       ]
     : [
         { label: "Invoices & Payouts", value: "invoices" },
-        { label: "Maker Bucket", value: "maker-bucket" },
+        ...(canSeeMakerTab ? [{ label: "Maker Bucket", value: "maker-bucket" }] : []),
+        ...(canSeeCheckerTab ? [{ label: "Checker Bucket", value: "checker-bucket" }] : []),
         { label: "Billing Periods", value: "periods" },
         { label: "Run Commission", value: "run" },
         { label: "Finalized Batches", value: "batches" },
@@ -88,10 +133,9 @@ export function FinanceDashboard({
             onFinalized={() => setActiveTab("batches")}
           />
         )}
-        {activeTab === "batches" && (
-          <CommissionBatchesView onInvoicesGenerated={() => setActiveTab("invoices")} />
-        )}
-        {activeTab === "maker-bucket" && !isDsa && <CommissionMakerBucketView />}
+        {activeTab === "batches" && <CommissionBatchesView />}
+        {activeTab === "maker-bucket" && !isDsa && canSeeMakerTab && <CommissionMakerBucketView />}
+        {activeTab === "checker-bucket" && !isDsa && canSeeCheckerTab && <CommissionCheckerBucketView />}
         {activeTab === "cbs" && !isDsa && <CbsReconciliationView />}
         {activeTab === "tds-certificates" && <LowerTdsCertificatesView isDsaUser={isDsa} />}
         {activeTab === "quarterly-form16a" && <QuarterlyTdsCertificatesView isDsaUser={isDsa} />}

@@ -4,6 +4,7 @@ import type {
   BranchOption,
   CbsDisbursementEvent,
   CbsSyncResult,
+  CheckerBucketResponse,
   CommissionPeriod,
   DsaDropdownOption,
   DsaInvoice,
@@ -136,6 +137,7 @@ export const financeApi = {
       expected_invoice_id: number;
       expected_submitted_at: string | null;
       expected_submission_event_id: number;
+      expected_checker_return_event_id?: number | null;
     },
   ): Promise<ApiResponse<FinalizedCommission>> {
     return request<ApiResponse<FinalizedCommission>>(`v1/commissions/${id}/maker-forward-to-checker`, {
@@ -149,6 +151,7 @@ export const financeApi = {
     data: {
       remarks: string;
       expected_acceptance_event_id: number;
+      expected_checker_return_event_id?: number | null;
     },
   ): Promise<ApiResponse<FinalizedCommission>> {
     return request<ApiResponse<FinalizedCommission>>(`v1/commissions/${id}/maker-forward-zero-to-checker`, {
@@ -165,6 +168,7 @@ export const financeApi = {
       expected_invoice_id: number;
       expected_submitted_at: string | null;
       expected_submission_event_id: number;
+      expected_checker_return_event_id?: number | null;
     },
   ): Promise<
     ApiResponse<{
@@ -214,17 +218,58 @@ export const financeApi = {
     });
   },
 
-  // ── DSA Invoices ───────────────────────────────────────────────────────────────
-  async generateDsaInvoices(data: {
-    period_id: number;
-    commission_id?: number;
-  }): Promise<ApiResponse<{ count: number; invoices: DsaInvoice[] }>> {
-    return request<ApiResponse<{ count: number; invoices: DsaInvoice[] }>>("v1/generate-dsa-invoices", {
+  async getCheckerBucketCommissions(params?: {
+    status?: string;
+    payout_type?: string;
+    period_id?: number;
+    dsa_code?: string;
+    state?: string;
+    sub_region_code?: string;
+    search?: string;
+    per_page?: number;
+    page?: number;
+  }): Promise<ApiResponse<CheckerBucketResponse>> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.append("status", params.status);
+    if (params?.payout_type) qs.append("payout_type", params.payout_type);
+    if (params?.period_id) qs.append("period_id", String(params.period_id));
+    if (params?.dsa_code) qs.append("dsa_code", params.dsa_code);
+    if (params?.state) qs.append("state", params.state);
+    if (params?.sub_region_code) qs.append("sub_region_code", params.sub_region_code);
+    if (params?.search) qs.append("search", params.search);
+    if (params?.per_page) qs.append("per_page", String(params.per_page));
+    if (params?.page) qs.append("page", String(params.page));
+    const endpoint = `v1/commissions/checker-bucket${qs.toString() ? `?${qs.toString()}` : ""}`;
+    return request<ApiResponse<CheckerBucketResponse>>(endpoint);
+  },
+
+  async checkerApprove(
+    id: number,
+    data: {
+      remarks: string;
+      expected_maker_event_id: number;
+    },
+  ): Promise<ApiResponse<FinalizedCommission>> {
+    return request<ApiResponse<FinalizedCommission>>(`v1/commissions/${id}/checker-approve`, {
       method: "POST",
       body: JSON.stringify(data),
     });
   },
 
+  async checkerReturnToMaker(
+    id: number,
+    data: {
+      remarks: string;
+      expected_maker_event_id: number;
+    },
+  ): Promise<ApiResponse<FinalizedCommission>> {
+    return request<ApiResponse<FinalizedCommission>>(`v1/commissions/${id}/checker-return-to-maker`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  // ── DSA Invoices ───────────────────────────────────────────────────────────────
   async getDsaInvoicesList(params?: {
     status?: string;
     dsa_code?: string;

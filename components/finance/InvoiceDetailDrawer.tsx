@@ -43,7 +43,14 @@ export function InvoiceDetailDrawer({
           "PENDING_DSA_REVIEW",
           "DSA_APPROVED",
           "RETURNED_TO_DSA",
+          "DSA_ZERO_PAYOUT_ACCEPTED",
           "MAKER_REVIEWED",
+          "CHECKER_APPROVED",
+          "COMPLETED_ZERO_PAYOUT",
+          "FINALIZED",
+          "PAID",
+          "REJECTED",
+          "ON_HOLD",
           "DSA_QUERY_RAISED",
         ].includes(commissionStatus)),
   );
@@ -195,7 +202,11 @@ export function InvoiceDetailDrawer({
                 {commissionStatus && <Badge tone="blue">{commissionStatus.replace(/_/g, " ")}</Badge>}
               </div>
               <p className="text-blue-800">
-                Verification, Return to DSA, and Forwarding to Checker are performed from the Commission Maker Bucket.
+                {commissionStatus === "CHECKER_APPROVED"
+                  ? "Approved by Bank Checker. Payout execution, BAV, and UTR settlement are handled in the upcoming payout workflow."
+                  : commissionStatus === "COMPLETED_ZERO_PAYOUT"
+                    ? "Zero commission statement closed by Bank Checker (no payout required)."
+                    : "Verification, Return to DSA, and Forwarding to Checker are performed from the Commission Maker/Checker Bucket."}
               </p>
               <Button
                 size="sm"
@@ -224,7 +235,7 @@ export function InvoiceDetailDrawer({
             <Button size="sm" variant="outline" onClick={() => setNoteModalOpen(true)}>
               <MessageSquare className="h-3.5 w-3.5" /> Query / Note
             </Button>
-            {isDsaUser && invoice.status === "DRAFT" && (
+            {isDsaUser && !invoice.commission_id && invoice.status === "DRAFT" && (
               <Button
                 size="sm"
                 disabled={actionLoading}
@@ -233,7 +244,7 @@ export function InvoiceDetailDrawer({
                 <Send className="h-3.5 w-3.5" /> Submit to Bank
               </Button>
             )}
-            {!isDsaUser && !isUnderCommissionReview && invoice.status === "SUBMITTED" && (
+            {!isDsaUser && !isUnderCommissionReview && !invoice.commission_id && invoice.status === "SUBMITTED" && (
               <>
                 <Button
                   size="sm"
@@ -262,7 +273,7 @@ export function InvoiceDetailDrawer({
                 </Button>
               </>
             )}
-            {!isDsaUser && invoice.status === "RECOMMENDED" && (
+            {!isDsaUser && !isUnderCommissionReview && !invoice.commission_id && invoice.status === "RECOMMENDED" && (
               <>
                 <Button
                   size="sm"
@@ -281,7 +292,7 @@ export function InvoiceDetailDrawer({
                 </Button>
               </>
             )}
-            {!isDsaUser && invoice.status === "APPROVED" && (
+            {!isDsaUser && !isUnderCommissionReview && !invoice.commission_id && invoice.status === "APPROVED" && (
               <Button size="sm" onClick={() => setPayModalOpen(true)}>
                 <CreditCard className="h-3.5 w-3.5" /> Record Payout (UTR)
               </Button>
@@ -290,18 +301,20 @@ export function InvoiceDetailDrawer({
         </div>
       </Drawer>
 
-      <InvoicePayoutModal
-        open={payModalOpen}
-        onClose={() => setPayModalOpen(false)}
-        loading={actionLoading}
-        onSubmit={({ payment_reference, payment_mode }) =>
-          handleStatusUpdate("PAID", {
-            payment_reference,
-            payment_mode,
-            remarks: `Disbursed via ${payment_mode} UTR ${payment_reference}`,
-          })
-        }
-      />
+      {!invoice.commission_id && (
+        <InvoicePayoutModal
+          open={payModalOpen}
+          onClose={() => setPayModalOpen(false)}
+          loading={actionLoading}
+          onSubmit={({ payment_reference, payment_mode }) =>
+            handleStatusUpdate("PAID", {
+              payment_reference,
+              payment_mode,
+              remarks: `Disbursed via ${payment_mode} UTR ${payment_reference}`,
+            })
+          }
+        />
+      )}
 
       <InvoiceNoteModal
         open={noteModalOpen}

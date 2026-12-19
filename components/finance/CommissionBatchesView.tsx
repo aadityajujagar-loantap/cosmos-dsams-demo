@@ -1,22 +1,17 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Download, Eye, FileText, RefreshCw, Send } from "lucide-react";
+import { Download, Eye, FileText, RefreshCw } from "lucide-react";
 import { financeApi } from "@/apis/finance";
 import type { DsaInvoice, FinalizedCommission } from "@/types/finance";
 import { Badge, Button, Card, CardContent, CardHeader, Drawer, StatusBadge } from "@/components/ui/primitives";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
-export function CommissionBatchesView({
-  onInvoicesGenerated,
-}: {
-  onInvoicesGenerated?: () => void;
-}) {
+export function CommissionBatchesView() {
   const [commissions, setCommissions] = useState<FinalizedCommission[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedBatch, setSelectedBatch] = useState<FinalizedCommission | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [generatingForId, setGeneratingForId] = useState<number | null>(null);
 
   const loadCommissions = async () => {
     setLoading(true);
@@ -59,23 +54,6 @@ export function CommissionBatchesView({
       URL.revokeObjectURL(url);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : "Failed to download XLSX report");
-    }
-  };
-
-  const handleGenerateInvoices = async (batch: FinalizedCommission) => {
-    if (!confirm(`Generate individual DSA invoices for Commission Batch #${batch.id}?`)) return;
-    setGeneratingForId(batch.id);
-    try {
-      const res = await financeApi.generateDsaInvoices({
-        period_id: batch.commission_period_id,
-        commission_id: batch.id,
-      });
-      alert(`Success! Generated ${res.data.count} DSA invoice(s).`);
-      onInvoicesGenerated?.();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Invoice generation failed");
-    } finally {
-      setGeneratingForId(null);
     }
   };
 
@@ -133,6 +111,8 @@ export function CommissionBatchesView({
                           <Badge tone="amber">Returned to DSA</Badge>
                         ) : c.status === "MAKER_REVIEWED" ? (
                           <Badge tone="blue">Maker Reviewed</Badge>
+                        ) : c.status === "CHECKER_APPROVED" ? (
+                          <Badge tone="green">Checker Approved</Badge>
                         ) : c.status === "DSA_ZERO_PAYOUT_ACCEPTED" ? (
                           <Badge tone="blue">Zero Payout Accepted</Badge>
                         ) : c.status === "DSA_QUERY_RAISED" ? (
@@ -174,20 +154,6 @@ export function CommissionBatchesView({
                             <FileText className="h-3.5 w-3.5" /> Invoice
                           </Button>
                         )}
-                        {Number(c.net_payable_amount ?? 0) > 0 &&
-                          c.status !== "DSA_ZERO_PAYOUT_ACCEPTED" &&
-                          c.status !== "COMPLETED_ZERO_PAYOUT" &&
-                          c.status !== "DSA_QUERY_RAISED" &&
-                          c.status !== "RETURNED_TO_DSA" &&
-                          !(c.status === "PENDING_DSA_REVIEW" && c.maker_bucket_status === "QUERY_REVERTED") && (
-                            <Button
-                              size="sm"
-                              disabled={generatingForId === c.id}
-                              onClick={() => handleGenerateInvoices(c)}
-                            >
-                              <Send className="h-3.5 w-3.5" /> Generate Invoices
-                            </Button>
-                          )}
                         </div>
                       </td>
                     </tr>

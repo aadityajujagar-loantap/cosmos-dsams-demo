@@ -95,6 +95,10 @@ function BucketStatusBadge({ status }: { status: CommissionStatus | string }) {
       return <Badge tone="green">DSA Approved</Badge>;
     case "MAKER_REVIEWED":
       return <Badge tone="blue">Forwarded to Checker</Badge>;
+    case "CHECKER_APPROVED":
+      return <Badge tone="green">Checker Approved</Badge>;
+    case "COMPLETED_ZERO_PAYOUT":
+      return <Badge tone="green">Zero Payout Closed</Badge>;
     case "RETURNED_TO_DSA":
       return <Badge tone="amber">Returned to DSA</Badge>;
     case "DSA_ZERO_PAYOUT_ACCEPTED":
@@ -393,6 +397,10 @@ export function CommissionMakerBucketView() {
         const res = await financeApi.makerForwardZeroToChecker(selectedBatch.id, {
           remarks: trimmedRemarks,
           expected_acceptance_event_id: selectedBatch.latest_acceptance_event_id,
+          expected_checker_return_event_id:
+            selectedBatch.checker_bucket_status === "RETURNED_TO_MAKER"
+              ? selectedBatch.latest_checker_return_event_id ?? null
+              : null,
         });
         toast({
           title: "Forwarded to Checker",
@@ -474,6 +482,10 @@ export function CommissionMakerBucketView() {
         expected_invoice_id: inv.id,
         expected_submitted_at: inv.submitted_at ? String(inv.submitted_at) : null,
         expected_submission_event_id: selectedBatch.latest_submission_event_id,
+        expected_checker_return_event_id:
+          selectedBatch.checker_bucket_status === "RETURNED_TO_MAKER"
+            ? selectedBatch.latest_checker_return_event_id ?? null
+            : null,
       };
 
       if (confirmAction === "forward") {
@@ -848,6 +860,25 @@ export function CommissionMakerBucketView() {
                 Remarks &amp; Workflow History
               </CardHeader>
               <CardContent className="p-0">
+                {selectedBatch.checker_bucket_status === "RETURNED_TO_MAKER" && (
+                  <div className="px-5 py-3.5 bg-amber-50 border-b border-amber-200 text-xs sm:text-[13px] space-y-1">
+                    <div className="font-semibold text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                      <span>Returned by Bank Checker — Re-review Required</span>
+                      {selectedBatch.checker_reviewed_at && (
+                        <span className="text-[11px] font-medium text-amber-800">
+                          Returned on {formatDate(selectedBatch.checker_reviewed_at)}
+                          {selectedBatch.checker_reviewed_user?.name
+                            ? ` by ${selectedBatch.checker_reviewed_user.name}`
+                            : ""}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-amber-950 whitespace-pre-wrap">
+                      Checker Remarks: {selectedBatch.checker_remarks || "—"}
+                    </div>
+                  </div>
+                )}
+
                 {selectedBatch.dsa_remarks && (
                   <div className="px-5 py-3.5 bg-slate-50/60 border-b border-slate-100 text-xs sm:text-[13px] flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
                     <span className="text-slate-500 font-medium shrink-0">
@@ -1427,9 +1458,17 @@ export function CommissionMakerBucketView() {
                                 <Badge tone="slate">Zero Payout</Badge>
                               </div>
                             )}
+                          {c.checker_bucket_status === "RETURNED_TO_MAKER" &&
+                            c.maker_bucket_status === "PENDING_REVIEW" && (
+                              <div>
+                                <Badge tone="amber">Returned by Checker</Badge>
+                              </div>
+                            )}
                           {c.maker_bucket_status &&
                             c.status !== "RETURNED_TO_DSA" &&
-                            c.status !== "MAKER_REVIEWED" && (
+                            c.status !== "MAKER_REVIEWED" &&
+                            c.status !== "CHECKER_APPROVED" &&
+                            c.status !== "COMPLETED_ZERO_PAYOUT" && (
                               <div>
                                 <MakerReviewStatusBadge bucketStatus={c.maker_bucket_status} />
                               </div>

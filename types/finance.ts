@@ -112,6 +112,7 @@ export interface CommissionLineItem {
   lead_facility_id: number;
   dsa_id: number;
   dsa_code: string;
+  branch_code?: string | null;
   loan_account_no: string;
   disbursed_amount: number | string;
   disbursement_date: string;
@@ -128,6 +129,7 @@ export interface CommissionLineItem {
     id: number;
     CustName: string;
     application_id: string;
+    Branch_id?: string | null;
   };
 }
 
@@ -223,14 +225,28 @@ export interface FinalizedCommission {
   maker_reviewed_by?: number | null;
   maker_reviewed_at?: string | null;
   maker_remarks?: string | null;
+  checker_bucket_status?:
+    | "PENDING_REVIEW"
+    | "APPROVED"
+    | "RETURNED_TO_MAKER"
+    | "COMPLETED_ZERO_PAYOUT"
+    | string
+    | null;
+  checker_reviewed_by?: number | null;
+  checker_reviewed_at?: string | null;
+  checker_remarks?: string | null;
   return_notification_status?: "PENDING" | "SENT" | "FAILED" | string | null;
   return_notification_error?: string | null;
   return_notified_at?: string | null;
   can_maker_act?: boolean;
+  can_checker_act?: boolean;
+  maker_checker_separation_blocked?: boolean;
   latest_submission_event_id?: number | null;
   latest_acceptance_event_id?: number | null;
   latest_query_event_id?: number | null;
   latest_return_event_id?: number | null;
+  latest_maker_event_id?: number | null;
+  latest_checker_return_event_id?: number | null;
   has_resolved_query?: boolean;
   has_incomplete_invoice_metadata?: boolean;
   items_count?: number;
@@ -263,6 +279,11 @@ export interface FinalizedCommission {
     name: string;
     email?: string;
   } | null;
+  checker_reviewed_user?: {
+    id: number;
+    name: string;
+    email?: string;
+  } | null;
   branch?: {
     branch_code: string;
     branch_name: string;
@@ -291,6 +312,19 @@ export interface MakerBucketResponse {
     query_reverted_count?: number;
     forwarded_to_checker_count?: number;
     returned_to_dsa_count?: number;
+  };
+}
+
+export interface CheckerBucketResponse {
+  items: FinalizedCommission[];
+  pagination: Pagination;
+  counts: {
+    total_pending: number;
+    positive_invoice_pending_count: number;
+    zero_payout_pending_count: number;
+    checker_approved_count: number;
+    zero_payout_closed_count: number;
+    returned_to_maker_count: number;
   };
 }
 
