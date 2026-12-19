@@ -11,7 +11,6 @@ import {
   HelpCircle,
   RefreshCw,
   RotateCcw,
-  Send,
   Upload,
 } from "lucide-react";
 import { financeApi } from "@/apis/finance";
@@ -74,7 +73,34 @@ const getIndianFyStartDate = (periodStart?: string | null): string | undefined =
   return `${fyStartYear}-04-01`;
 };
 
-function CommissionStatusBadge({ status }: { status: CommissionStatus | string }) {
+const CHECKER_RELEVANT_TRANSITIONS = new Set([
+  "DSA_SUBMITTED_INVOICE",
+  "DSA_RESUBMITTED_INVOICE",
+  "DSA_ACCEPTED_ZERO_COMMISSION",
+  "DSA_RAISED_QUERY",
+  "MAKER_FORWARDED_TO_CHECKER",
+  "MAKER_RETURNED_TO_DSA",
+  "MAKER_QUERY_REVERTED",
+  "CHECKER_APPROVED",
+  "CHECKER_COMPLETED_ZERO_PAYOUT",
+  "CHECKER_RETURNED_TO_MAKER",
+]);
+
+function isUnderBankReReview(batch?: FinalizedCommission): boolean {
+  if (!batch) return false;
+  if (batch.status !== "DSA_APPROVED" && batch.status !== "DSA_ZERO_PAYOUT_ACCEPTED") {
+    return false;
+  }
+  const transitions = (batch.workflow_events ?? []).filter((ev) => CHECKER_RELEVANT_TRANSITIONS.has(ev.action));
+  if (transitions.length === 0) return false;
+  const latest = transitions.reduce((prev, cur) => (cur.id > prev.id ? cur : prev), transitions[0]);
+  return latest.action === "CHECKER_RETURNED_TO_MAKER";
+}
+
+function CommissionStatusBadge({ status, batch }: { status: CommissionStatus | string; batch?: FinalizedCommission }) {
+  if (isUnderBankReReview(batch)) {
+    return <Badge tone="amber">Under Bank Re-Review</Badge>;
+  }
   switch (status) {
     case "COMPUTED":
       return <Badge tone="slate">Computed</Badge>;
@@ -89,10 +115,11 @@ function CommissionStatusBadge({ status }: { status: CommissionStatus | string }
     case "DSA_QUERY_RAISED":
       return <Badge tone="rose">Query Raised</Badge>;
     case "MAKER_REVIEWED":
-      return <Badge tone="blue">Maker Reviewed</Badge>;
+      return <Badge tone="blue">Maker Reviewed / Awaiting Checker</Badge>;
     case "COMPLETED_ZERO_PAYOUT":
-      return <Badge tone="green">Closed (Zero Payout)</Badge>;
+      return <Badge tone="green">Completed — Zero Payout</Badge>;
     case "CHECKER_APPROVED":
+      return <Badge tone="green">Checker Approved — Awaiting Payout</Badge>;
     case "FINALIZED":
     case "PAID":
       return <Badge tone="green">{status.replace(/_/g, " ")}</Badge>;
@@ -120,7 +147,6 @@ export function CommissionBatchesView({
 
   const [selectedBatch, setSelectedBatch] = useState<FinalizedCommission | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [generatingForId, setGeneratingForId] = useState<number | null>(null);
 
   // DSA Approve + Invoice Upload modal state
   const [approveTarget, setApproveTarget] = useState<FinalizedCommission | null>(null);
@@ -228,31 +254,6 @@ export function CommissionBatchesView({
         description: err instanceof Error ? err.message : "Failed to download invoice file.",
         variant: "error",
       });
-    }
-  };
-
-  const handleGenerateInvoices = async (batch: FinalizedCommission) => {
-    if (!confirm(`Generate individual DSA invoices for Commission Batch #${batch.id}?`)) return;
-    setGeneratingForId(batch.id);
-    try {
-      const res = await financeApi.generateDsaInvoices({
-        period_id: batch.commission_period_id,
-        commission_id: batch.id,
-      });
-      toast({
-        title: "Invoices Generated",
-        description: `Generated ${res.data.count} DSA invoice(s).`,
-        variant: "success",
-      });
-      onInvoicesGenerated?.();
-    } catch (err: unknown) {
-      toast({
-        title: "Invoice Generation Failed",
-        description: err instanceof Error ? err.message : "Invoice generation failed.",
-        variant: "error",
-      });
-    } finally {
-      setGeneratingForId(null);
     }
   };
 
@@ -518,7 +519,12 @@ export function CommissionBatchesView({
     (c) => c.status === "COMPUTED" || c.status === "PENDING_DSA_REVIEW",
   ).length;
   const approvedCount = commissions.filter(
-    (c) => c.status === "DSA_APPROVED" || c.status === "DSA_ZERO_PAYOUT_ACCEPTED",
+    (c) =>
+      c.status === "DSA_APPROVED" ||
+      c.status === "DSA_ZERO_PAYOUT_ACCEPTED" ||
+      c.status === "MAKER_REVIEWED" ||
+      c.status === "CHECKER_APPROVED" ||
+      c.status === "COMPLETED_ZERO_PAYOUT",
   ).length;
   const queryCount = commissions.filter((c) => c.status === "DSA_QUERY_RAISED").length;
 
@@ -568,11 +574,11 @@ export function CommissionBatchesView({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {selectedBatch.status === "MAKER_REVIEWED" &&
+                {(selectedBatch.status === "MAKER_REVIEWED" || selectedBatch.status === "COMPLETED_ZERO_PAYOUT") &&
                   selectedBatch.dsa_action === "ACKNOWLEDGED_ZERO_COMMISSION" && (
                     <Badge tone="slate">Zero Payout</Badge>
                   )}
-                <CommissionStatusBadge status={selectedBatch.status} />
+                <CommissionStatusBadge status={selectedBatch.status} batch={selectedBatch} />
                 {selectedBatch.maker_bucket_status && (
                   <Badge tone="blue">Maker: {formatEventStatus(selectedBatch.maker_bucket_status)}</Badge>
                 )}
@@ -977,7 +983,9 @@ export function CommissionBatchesView({
               <option value="COMPUTED">Computed</option>
               <option value="DSA_APPROVED">DSA Approved</option>
               <option value="RETURNED_TO_DSA">Invoice Returned for Correction</option>
-              <option value="MAKER_REVIEWED">Maker Reviewed</option>
+              <option value="MAKER_REVIEWED">Maker Reviewed / Awaiting Checker</option>
+              <option value="CHECKER_APPROVED">Checker Approved — Awaiting Payout</option>
+              <option value="COMPLETED_ZERO_PAYOUT">Completed — Zero Payout</option>
               <option value="DSA_ZERO_PAYOUT_ACCEPTED">Zero Payout Accepted</option>
               <option value="DSA_QUERY_RAISED">Query Raised</option>
             </Select>
@@ -1057,9 +1065,9 @@ export function CommissionBatchesView({
                         </td>
                         <td className="py-3.5 px-3 text-center whitespace-nowrap align-middle space-y-1">
                           <div>
-                            <CommissionStatusBadge status={c.status} />
+                            <CommissionStatusBadge status={c.status} batch={c} />
                           </div>
-                          {c.status === "MAKER_REVIEWED" &&
+                          {(c.status === "MAKER_REVIEWED" || c.status === "COMPLETED_ZERO_PAYOUT") &&
                             c.dsa_action === "ACKNOWLEDGED_ZERO_COMMISSION" && (
                               <div>
                                 <Badge tone="slate">Zero Payout</Badge>
@@ -1112,15 +1120,6 @@ export function CommissionBatchesView({
                                 onClick={() => handleDownloadInvoiceFile(uploadedInvoice)}
                               >
                                 <FileText className="h-3.5 w-3.5" /> Invoice
-                              </Button>
-                            )}
-                            {!isDsaUser && (c.status === "COMPUTED" || c.status === "PENDING_DSA_REVIEW") && (
-                              <Button
-                                size="sm"
-                                disabled={generatingForId === c.id}
-                                onClick={() => handleGenerateInvoices(c)}
-                              >
-                                <Send className="h-3.5 w-3.5" /> Generate Invoices
                               </Button>
                             )}
                           </div>

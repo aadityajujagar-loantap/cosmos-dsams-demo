@@ -106,7 +106,7 @@ export function InvoiceDetailDrawer({
             <Button size="sm" variant="outline" onClick={() => setNoteModalOpen(true)}>
               <MessageSquare className="h-3.5 w-3.5" /> Query / Note
             </Button>
-            {isDsaUser && invoice.status === "DRAFT" && (
+            {isDsaUser && !invoice.commission_id && invoice.status === "DRAFT" && (
               <Button
                 size="sm"
                 disabled={actionLoading}
@@ -115,7 +115,7 @@ export function InvoiceDetailDrawer({
                 <Send className="h-3.5 w-3.5" /> Submit to Bank
               </Button>
             )}
-            {!isDsaUser && invoice.status === "SUBMITTED" && (
+            {!isDsaUser && !invoice.commission_id && invoice.status === "SUBMITTED" && (
               <>
                 <Button
                   size="sm"
@@ -144,7 +144,7 @@ export function InvoiceDetailDrawer({
                 </Button>
               </>
             )}
-            {!isDsaUser && invoice.status === "RECOMMENDED" && (
+            {!isDsaUser && !invoice.commission_id && invoice.status === "RECOMMENDED" && (
               <>
                 <Button
                   size="sm"
@@ -163,7 +163,7 @@ export function InvoiceDetailDrawer({
                 </Button>
               </>
             )}
-            {!isDsaUser && invoice.status === "APPROVED" && (
+            {!isDsaUser && !invoice.commission_id && invoice.status === "APPROVED" && (
               <Button size="sm" onClick={() => setPayModalOpen(true)}>
                 <CreditCard className="h-3.5 w-3.5" /> Record Payout (UTR)
               </Button>
@@ -172,18 +172,20 @@ export function InvoiceDetailDrawer({
         </div>
       </Drawer>
 
-      <InvoicePayoutModal
-        open={payModalOpen}
-        onClose={() => setPayModalOpen(false)}
-        loading={actionLoading}
-        onSubmit={({ payment_reference, payment_mode }) =>
-          handleStatusUpdate("PAID", {
-            payment_reference,
-            payment_mode,
-            remarks: `Disbursed via ${payment_mode} UTR ${payment_reference}`,
-          })
-        }
-      />
+      {!invoice.commission_id && (
+        <InvoicePayoutModal
+          open={payModalOpen}
+          onClose={() => setPayModalOpen(false)}
+          loading={actionLoading}
+          onSubmit={({ payment_reference, payment_mode }) =>
+            handleStatusUpdate("PAID", {
+              payment_reference,
+              payment_mode,
+              remarks: `Disbursed via ${payment_mode} UTR ${payment_reference}`,
+            })
+          }
+        />
+      )}
 
       <InvoiceNoteModal
         open={noteModalOpen}

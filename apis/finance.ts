@@ -191,16 +191,6 @@ export const financeApi = {
   },
 
   // ── DSA Invoices ───────────────────────────────────────────────────────────────
-  async generateDsaInvoices(data: {
-    period_id: number;
-    commission_id?: number;
-  }): Promise<ApiResponse<{ count: number; invoices: DsaInvoice[] }>> {
-    return request<ApiResponse<{ count: number; invoices: DsaInvoice[] }>>("v1/generate-dsa-invoices", {
-      method: "POST",
-      body: JSON.stringify(data),
-    });
-  },
-
   async getDsaInvoicesList(params?: {
     status?: string;
     dsa_code?: string;
