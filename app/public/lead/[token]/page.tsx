@@ -397,6 +397,10 @@ export default function CustomerSelfFillPage() {
       setError('Please enter a valid 10-character PAN Number.');
       return;
     }
+    if (!panVerified) {
+      setError('Please verify PAN before submitting the application.');
+      return;
+    }
     if (constitution === 'Individual') {
       const gross = Number(formData.avg_gross_monthly_income || 0);
       const net = Number(formData.avg_net_monthly_income || 0);
@@ -1338,7 +1342,8 @@ export default function CustomerSelfFillPage() {
               {/* Submit Button */}
               <Button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || !panVerified}
+                title={!panVerified ? 'Please verify PAN before submitting' : undefined}
                 className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl shadow-md shadow-blue-600/20 transition-all hover:shadow-lg active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {submitting ? (
