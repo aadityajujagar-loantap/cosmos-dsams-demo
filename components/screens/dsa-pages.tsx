@@ -520,6 +520,20 @@ export function isDdReviewReportDocument(docOrType?: any): boolean {
   );
 }
 
+export function isEmpanelmentLetterDocument(docOrType?: any): boolean {
+  if (!docOrType) return false;
+  const rawType =
+    typeof docOrType === "object"
+      ? docOrType.document_type || docOrType.type || ""
+      : docOrType;
+  const t = String(rawType).toUpperCase().trim();
+  return (
+    t === "EMPANELMENT_LETTER" ||
+    t === "DSA_EMPANELMENT_LETTER" ||
+    t.includes("EMPANELMENT_LETTER")
+  );
+}
+
 export function isCibilReportDocument(docOrType?: any): boolean {
   if (!docOrType) return false;
   const rawType =
@@ -589,6 +603,7 @@ export function formatDocumentType(type?: string, doc?: any): string {
   if (isApplicationFormDocument(actualType)) return "Application Form";
   if (isDdReviewReportDocument(actualType))
     return "Due Diligence Review Report";
+  if (isEmpanelmentLetterDocument(actualType)) return "Empanelment Letter";
 
   let fy = "";
   if (doc?.financial_year) {
@@ -5722,11 +5737,12 @@ export function DsaProfilePage({ id }: { id: string }) {
     dsa?.onboarding_status !== "REJECTED",
   );
 
-  // DD Review Report verification stays Checker-only.
+  // DD Review Report verification stays Checker-only; system-generated docs cannot be verified manually.
   const canApproveDoc = (doc: any): boolean =>
     canApproveDocs &&
     !isApplicationFormDocument(doc) &&
     !isCibilReportDocument(doc) &&
+    !isEmpanelmentLetterDocument(doc) &&
     (!isDdReviewReportDocument(doc) ||
       isCheckerRole ||
       (isCheckerLevel && !isMakerUser));
@@ -5737,7 +5753,11 @@ export function DsaProfilePage({ id }: { id: string }) {
   // - Returns "Pending" if newly uploaded, re-uploaded by Maker, or awaiting Checker verification
   const getEffectiveDocStatus = (doc: any): string => {
     if (!doc) return "Pending";
-    if (isApplicationFormDocument(doc) || isCibilReportDocument(doc))
+    if (
+      isApplicationFormDocument(doc) ||
+      isCibilReportDocument(doc) ||
+      isEmpanelmentLetterDocument(doc)
+    )
       return "Verified";
     if (manuallyFailedDocIds.has(doc.id)) return "Failed";
     if (manuallyVerifiedDocIds.has(doc.id) || checkerVerifiedDocIds.has(doc.id))
@@ -6506,18 +6526,16 @@ export function DsaProfilePage({ id }: { id: string }) {
     .filter((doc) => {
       const dt = String(doc.document_type || "").toUpperCase();
       if (isVisitReportDocument(doc) && !isBankUser) return false;
-      return (
-        dt !== "EMPANELMENT_LETTER" &&
-        dt !== "AGREEMENT" &&
-        dt !== "SIGNED_AGREEMENT"
-      );
+      return dt !== "AGREEMENT" && dt !== "SIGNED_AGREEMENT";
     })
     .reduce((acc: any[], doc: any) => {
       const isVisit = isVisitReportDocument(doc);
       const isAppForm = isApplicationFormDocument(doc);
       const isDd = isDdReviewReportDocument(doc);
       const isCibil = isCibilReportDocument(doc);
-      const isSingleSlot = isVisit || isAppForm || isDd || isCibil;
+      const isEmpanelment = isEmpanelmentLetterDocument(doc);
+      const isSingleSlot =
+        isVisit || isAppForm || isDd || isCibil || isEmpanelment;
       const isItr = String(doc.document_type || "")
         .toLowerCase()
         .startsWith("itr");
@@ -6538,6 +6556,7 @@ export function DsaProfilePage({ id }: { id: string }) {
           if (isAppForm) return isApplicationFormDocument(d);
           if (isDd) return isDdReviewReportDocument(d);
           if (isCibil) return isCibilReportDocument(d);
+          if (isEmpanelment) return isEmpanelmentLetterDocument(d);
         }
         if (isMulti) {
           return (
@@ -10937,7 +10956,10 @@ export function DsaProfilePage({ id }: { id: string }) {
                         const isAppForm = isApplicationFormDocument(doc);
                         const isDdReport = isDdReviewReportDocument(doc);
                         const isCibilReport = isCibilReportDocument(doc);
-                        const isViewOnlyDoc = isAppForm || isCibilReport;
+                        const isEmpanelmentLetter =
+                          isEmpanelmentLetterDocument(doc);
+                        const isViewOnlyDoc =
+                          isAppForm || isCibilReport || isEmpanelmentLetter;
                         const canVerifyCurrentDoc = canApproveDoc(doc);
                         const isPendingVerification =
                           canVerifyCurrentDoc &&
