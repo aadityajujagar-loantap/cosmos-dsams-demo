@@ -16,15 +16,13 @@ import { QuarterlyTdsCertificatesView } from "@/components/finance/QuarterlyTdsC
 import type { CommissionPeriod } from "@/types/finance";
 
 const MAKER_TAB_ROLES = [
-  "maker", "bank_maker", "branch maker", "sub-region maker", "sub_region_maker",
-  "finance maker", "finance_maker", "dsa maker", "level_1_maker",
+  "finance maker", "finance_maker",
   "admin", "super_admin", "super admin",
   "ho_credit_officer", "ho credit officer", "ho_credit_head", "ho credit head",
 ];
 
 const CHECKER_TAB_ROLES = [
-  "checker", "bank_checker", "branch checker", "sub-region checker", "sub_region_checker",
-  "finance checker", "finance_checker", "level_2_checker",
+  "finance checker", "finance_checker",
   "admin", "super_admin", "super admin",
   "ho_credit_officer", "ho credit officer", "ho_credit_head", "ho credit head",
 ];
@@ -46,7 +44,7 @@ export function FinanceDashboard({
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [selectedPeriodForRun, setSelectedPeriodForRun] = useState<CommissionPeriod | null>(null);
   const [isDsa, setIsDsa] = useState(isAgentPortal);
-  const [canSeeMakerTab, setCanSeeMakerTab] = useState(true);
+  const [canSeeMakerTab, setCanSeeMakerTab] = useState(false);
   const [canSeeCheckerTab, setCanSeeCheckerTab] = useState(false);
 
   useEffect(() => {
@@ -56,9 +54,26 @@ export function FinanceDashboard({
     const nextIsDsa = isAgentPortal || hasDsaRole;
     setIsDsa(nextIsDsa);
 
-    const hasMakerTab = !nextIsDsa && normalizedRoles.some((r) => MAKER_TAB_ROLES.includes(r));
-    const hasCheckerTab = !nextIsDsa && normalizedRoles.some((r) => CHECKER_TAB_ROLES.includes(r));
-    setCanSeeMakerTab(hasMakerTab || (!hasCheckerTab && !nextIsDsa));
+    const hasAdmin =
+      normalizedRoles.includes("admin") ||
+      normalizedRoles.includes("super_admin") ||
+      normalizedRoles.includes("super admin");
+    const hasHoCredit =
+      normalizedRoles.includes("ho_credit_officer") ||
+      normalizedRoles.includes("ho credit officer") ||
+      normalizedRoles.includes("ho_credit_head") ||
+      normalizedRoles.includes("ho credit head");
+    const hasFinanceMaker =
+      normalizedRoles.includes("finance maker") || normalizedRoles.includes("finance_maker");
+    const hasFinanceChecker =
+      normalizedRoles.includes("finance checker") || normalizedRoles.includes("finance_checker");
+    const isBlockedDual = !hasAdmin && !hasHoCredit && hasFinanceMaker && hasFinanceChecker;
+
+    const hasMakerTab =
+      !nextIsDsa && !isBlockedDual && normalizedRoles.some((r) => MAKER_TAB_ROLES.includes(r));
+    const hasCheckerTab =
+      !nextIsDsa && !isBlockedDual && normalizedRoles.some((r) => CHECKER_TAB_ROLES.includes(r));
+    setCanSeeMakerTab(hasMakerTab);
     setCanSeeCheckerTab(hasCheckerTab);
 
     if (typeof window !== "undefined") {
@@ -67,7 +82,7 @@ export function FinanceDashboard({
         ? ["invoices", "batches", "tds-certificates", "quarterly-form16a"]
         : [
             "invoices",
-            ...(hasMakerTab || (!hasCheckerTab && !nextIsDsa) ? ["maker-bucket"] : []),
+            ...(hasMakerTab ? ["maker-bucket"] : []),
             ...(hasCheckerTab ? ["checker-bucket"] : []),
             "periods",
             "run",

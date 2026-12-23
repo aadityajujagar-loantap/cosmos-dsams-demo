@@ -87,6 +87,48 @@ function hasAdminPanelRole(): boolean {
   return roles.includes("super_admin") || roles.includes("admin");
 }
 
+const FINANCE_MENU_ROLES = [
+  "finance maker",
+  "finance_maker",
+  "finance checker",
+  "finance_checker",
+  "ho_credit_officer",
+  "ho credit officer",
+  "ho_credit_head",
+  "ho credit head",
+  "admin",
+  "super_admin",
+  "super admin",
+];
+
+function hasFinanceReviewMenuAccess(): boolean {
+  const roles = authService.getRoles().map((r) => r.trim().toLowerCase());
+  const isAdmin = roles.includes("admin") || roles.includes("super_admin") || roles.includes("super admin");
+  const isHoCredit =
+    roles.includes("ho_credit_officer") ||
+    roles.includes("ho credit officer") ||
+    roles.includes("ho_credit_head") ||
+    roles.includes("ho credit head");
+  const hasMaker = roles.includes("finance maker") || roles.includes("finance_maker");
+  const hasChecker = roles.includes("finance checker") || roles.includes("finance_checker");
+
+  // Match backend rule: ordinary dual Finance Maker + Finance Checker without Admin/HO Credit is denied
+  if (!isAdmin && !isHoCredit && hasMaker && hasChecker) {
+    return false;
+  }
+
+  return roles.some((r) => FINANCE_MENU_ROLES.includes(r));
+}
+
+function isFinanceMenuPath(pathname: string): boolean {
+  return (
+    pathname === "/finance/invoices" ||
+    pathname.startsWith("/finance/invoices/") ||
+    pathname === "/finance/commissions" ||
+    pathname.startsWith("/finance/commissions/")
+  );
+}
+
 function isPathAllowedForRole(role: string, pathname: string) {
   // Dashboard routes allowed for all authenticated users
   if (pathname === "/" || pathname === "/dashboard") {
@@ -104,6 +146,12 @@ function isPathAllowedForRole(role: string, pathname: string) {
   // DSA Management page is strictly restricted to Super Admin
   if (pathname === "/dsa/management" || pathname.startsWith("/dsa/management/") || pathname === "/dsa") {
     return isSuperAdminRole(role);
+  }
+
+  // DSA Partner / Agent keep their own Finance pages untouched
+  const isDsaRole = role === "DSA Partner" || role === "DSA Agent";
+  if (!isDsaRole && isFinanceMenuPath(pathname)) {
+    return hasFinanceReviewMenuAccess();
   }
 
   if (
@@ -169,9 +217,7 @@ function isPathAllowedForRole(role: string, pathname: string) {
       pathname === "/leads" ||
       pathname.startsWith("/leads/") ||
       pathname === "/applications" ||
-      pathname.startsWith("/applications/") ||
-      pathname === "/finance/invoices" ||
-      pathname === "/finance/commissions"
+      pathname.startsWith("/applications/")
     );
   }
 
@@ -184,9 +230,7 @@ function isPathAllowedForRole(role: string, pathname: string) {
       pathname === "/leads" ||
       pathname.startsWith("/leads/") ||
       pathname === "/applications" ||
-      pathname.startsWith("/applications/") ||
-      pathname === "/finance/invoices" ||
-      pathname === "/finance/commissions"
+      pathname.startsWith("/applications/")
     );
   }
 
@@ -534,6 +578,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navGroups = useMemo<NavGroup[]>(() => {
     if (!currentUser) return [];
 
+    const showFinanceMenu = mounted && hasFinanceReviewMenuAccess();
+    const financeNavGroup: NavGroup = {
+      items: [
+        { href: "/finance/invoices", icon: FileText, label: "Invoices" },
+        { href: "/finance/commissions", icon: Wallet, label: "Commissions" },
+      ],
+      label: "Finance",
+    };
+
     if (currentUser.role === "DSA Manager") {
       return [
         {
@@ -564,13 +617,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           items: [{ href: "/bre/rules", icon: ShieldCheck, label: "BRE Rules" }],
           label: "Rules",
         },
-        {
-          items: [
-            { href: "/finance/invoices", icon: FileText, label: "Invoices" },
-            { href: "/finance/commissions", icon: Wallet, label: "Commissions" },
-          ],
-          label: "Finance",
-        },
+        ...(showFinanceMenu ? [financeNavGroup] : []),
         {
           items: [{ href: "/analytics/reports", icon: LineChart, label: "Reports" }],
           label: "Analytics",
@@ -627,6 +674,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           items: [{ href: "/", icon: LayoutDashboard, label: "Dashboard" }],
           label: "Overview",
         },
+        ...(showFinanceMenu ? [financeNavGroup] : []),
       ];
     } else if (currentUser.role === "Checker") {
       return [
@@ -638,13 +686,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           items: [{ href: "/applications", icon: ClipboardCheck, label: "Applications & Leads" }],
           label: "Sourcing",
         },
-        {
-          items: [
-            { href: "/finance/invoices", icon: FileText, label: "Invoices" },
-            { href: "/finance/commissions", icon: Wallet, label: "Commissions" },
-          ],
-          label: "Finance",
-        },
+        ...(showFinanceMenu ? [financeNavGroup] : []),
       ];
     } else if (currentUser.role === "Branch User" || currentUser.role === "Maker") {
       return [
@@ -662,13 +704,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           items: [{ href: "/applications", icon: ClipboardCheck, label: "Applications & Leads" }],
           label: "Sourcing",
         },
-        {
-          items: [
-            { href: "/finance/invoices", icon: FileText, label: "Invoices" },
-            { href: "/finance/commissions", icon: Wallet, label: "Commissions" },
-          ],
-          label: "Finance",
-        },
+        ...(showFinanceMenu ? [financeNavGroup] : []),
       ];
     } else if (currentUser.role === "DSA Partner") {
       return [
@@ -709,6 +745,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           items: [{ href: "/sell-now", icon: Send, label: "Lead Sourcing" }],
           label: "Journeys",
         },
+      ];
+    } else if (showFinanceMenu) {
+      return [
+        {
+          items: [{ href: "/", icon: LayoutDashboard, label: "Dashboard" }],
+          label: "Overview",
+        },
+        financeNavGroup,
       ];
     } else {
       // Customer
