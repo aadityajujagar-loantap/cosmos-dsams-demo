@@ -520,6 +520,20 @@ export function isDdReviewReportDocument(docOrType?: any): boolean {
   );
 }
 
+export function isEmpanelmentLetterDocument(docOrType?: any): boolean {
+  if (!docOrType) return false;
+  const rawType =
+    typeof docOrType === "object"
+      ? docOrType.document_type || docOrType.type || ""
+      : docOrType;
+  const t = String(rawType).toUpperCase().trim();
+  return (
+    t === "EMPANELMENT_LETTER" ||
+    t === "DSA_EMPANELMENT_LETTER" ||
+    t.includes("EMPANELMENT_LETTER")
+  );
+}
+
 export function isCibilReportDocument(docOrType?: any): boolean {
   if (!docOrType) return false;
   const rawType =
@@ -589,6 +603,7 @@ export function formatDocumentType(type?: string, doc?: any): string {
   if (isApplicationFormDocument(actualType)) return "Application Form";
   if (isDdReviewReportDocument(actualType))
     return "Due Diligence Review Report";
+  if (isEmpanelmentLetterDocument(actualType)) return "Empanelment Letter";
 
   let fy = "";
   if (doc?.financial_year) {
@@ -3895,6 +3910,13 @@ export function DsaProfilePage({ id }: { id: string }) {
     normUserRole === "SUBREGIONHEAD" ||
     rawAuthRolesNorm.includes("SUBREGIONHEAD") ||
     effectiveTicket.startsWith("srh");
+  const isAgmUser = Boolean(
+    isSubRegionRole ||
+    normUserRole === "AGM" ||
+    normUserRole === "DSACREDIT" ||
+    roleStr === "DSA Credit" ||
+    rawAuthRolesNorm.includes("AGM"),
+  );
   const isDgmRole =
     roleStr === "DGM" ||
     roleStr === "Deputy General Manager" ||
@@ -5696,9 +5718,14 @@ export function DsaProfilePage({ id }: { id: string }) {
   );
 
   // Document Operations RBAC:
-  // ONLY Maker can re-upload or upload missing documents
+  // ONLY Maker can re-upload or upload general missing documents; Maker and AGM can upload/replace visit_report
   const canMakerReuploadDocs = Boolean(
     isMakerUser &&
+    dsa?.operational_status !== "ACTIVE" &&
+    dsa?.onboarding_status !== "REJECTED",
+  );
+  const canUploadVisitReport = Boolean(
+    (isMakerUser || isAgmUser) &&
     dsa?.operational_status !== "ACTIVE" &&
     dsa?.onboarding_status !== "REJECTED",
   );
@@ -5710,11 +5737,12 @@ export function DsaProfilePage({ id }: { id: string }) {
     dsa?.onboarding_status !== "REJECTED",
   );
 
-  // DD Review Report verification stays Checker-only.
+  // DD Review Report verification stays Checker-only; system-generated docs cannot be verified manually.
   const canApproveDoc = (doc: any): boolean =>
     canApproveDocs &&
     !isApplicationFormDocument(doc) &&
     !isCibilReportDocument(doc) &&
+    !isEmpanelmentLetterDocument(doc) &&
     (!isDdReviewReportDocument(doc) ||
       isCheckerRole ||
       (isCheckerLevel && !isMakerUser));
@@ -5725,7 +5753,11 @@ export function DsaProfilePage({ id }: { id: string }) {
   // - Returns "Pending" if newly uploaded, re-uploaded by Maker, or awaiting Checker verification
   const getEffectiveDocStatus = (doc: any): string => {
     if (!doc) return "Pending";
-    if (isApplicationFormDocument(doc) || isCibilReportDocument(doc))
+    if (
+      isApplicationFormDocument(doc) ||
+      isCibilReportDocument(doc) ||
+      isEmpanelmentLetterDocument(doc)
+    )
       return "Verified";
     if (manuallyFailedDocIds.has(doc.id)) return "Failed";
     if (manuallyVerifiedDocIds.has(doc.id) || checkerVerifiedDocIds.has(doc.id))
@@ -5775,10 +5807,11 @@ export function DsaProfilePage({ id }: { id: string }) {
     setReuploadingDocType(docType);
     try {
       if (isVisitReportDocument(doc)) {
+        const actorRole = isMakerUser ? "Maker" : "AGM";
         await adminApi.uploadDsaVisitReport(
           dsa.id,
           file,
-          `Re-uploaded by Maker (${currentUser?.name || "Maker"})`,
+          `Re-uploaded by ${actorRole} (${currentUser?.name || actorRole})`,
         );
       } else {
         const isItr = isItrDocument(doc);
@@ -5921,7 +5954,7 @@ export function DsaProfilePage({ id }: { id: string }) {
       if (isVisitReport && Boolean((dsa as any)?.visit_report_file))
         return false;
       if (isVisitReport && !isBankUser) return false;
-      const canUploadStaffDoc = isMakerUser;
+      const canUploadStaffDoc = canUploadVisitReport;
       if (isVisitReport && !canUploadStaffDoc) return false;
       return item.is_required || (item.staff_only && canUploadStaffDoc);
     }) ?? []),
@@ -6493,18 +6526,16 @@ export function DsaProfilePage({ id }: { id: string }) {
     .filter((doc) => {
       const dt = String(doc.document_type || "").toUpperCase();
       if (isVisitReportDocument(doc) && !isBankUser) return false;
-      return (
-        dt !== "EMPANELMENT_LETTER" &&
-        dt !== "AGREEMENT" &&
-        dt !== "SIGNED_AGREEMENT"
-      );
+      return dt !== "AGREEMENT" && dt !== "SIGNED_AGREEMENT";
     })
     .reduce((acc: any[], doc: any) => {
       const isVisit = isVisitReportDocument(doc);
       const isAppForm = isApplicationFormDocument(doc);
       const isDd = isDdReviewReportDocument(doc);
       const isCibil = isCibilReportDocument(doc);
-      const isSingleSlot = isVisit || isAppForm || isDd || isCibil;
+      const isEmpanelment = isEmpanelmentLetterDocument(doc);
+      const isSingleSlot =
+        isVisit || isAppForm || isDd || isCibil || isEmpanelment;
       const isItr = String(doc.document_type || "")
         .toLowerCase()
         .startsWith("itr");
@@ -6525,6 +6556,7 @@ export function DsaProfilePage({ id }: { id: string }) {
           if (isAppForm) return isApplicationFormDocument(d);
           if (isDd) return isDdReviewReportDocument(d);
           if (isCibil) return isCibilReportDocument(d);
+          if (isEmpanelment) return isEmpanelmentLetterDocument(d);
         }
         if (isMulti) {
           return (
@@ -6589,14 +6621,14 @@ export function DsaProfilePage({ id }: { id: string }) {
 
   if (
     !isVisitReportUploaded &&
-    isMakerUser &&
+    canUploadVisitReport &&
     !missingProfileDocuments.some((item) => isVisitReportDocument(item))
   ) {
     missingProfileDocuments.push({
       document_type: "visit_report",
       display_name: "Physical Visit Report",
       requirement:
-        "Mandatory — Maker must conduct physical visit and upload report",
+        "Mandatory — Maker or AGM must conduct physical visit and upload report",
       staff_only: true,
     });
   } else if (isVisitReportUploaded) {
@@ -10704,6 +10736,18 @@ export function DsaProfilePage({ id }: { id: string }) {
                     (docSubTab === "all" || getDocumentCategory(d) === docSubTab) &&
                     !isCibilReportDocument(d),
                 );
+                const uploadableMissingDocs = categoryMissingDocs.filter(
+                  (d) =>
+                    canMakerReuploadDocs ||
+                    (canUploadVisitReport && isVisitReportDocument(d)),
+                );
+                const readonlyMissingDocs = categoryMissingDocs.filter(
+                  (d) =>
+                    !(
+                      canMakerReuploadDocs ||
+                      (canUploadVisitReport && isVisitReportDocument(d))
+                    ),
+                );
 
                 const allUploadedCount = allDisplayDocs.filter(
                   (d) => !isCibilReportDocument(d) || canViewCibilReport,
@@ -10720,18 +10764,20 @@ export function DsaProfilePage({ id }: { id: string }) {
                   (d) => getDocumentCategory(d) === "other",
                 ).length;
 
-                const allMissingCount = missingProfileDocuments.filter(
-                  (d) => !isCibilReportDocument(d),
-                ).length;
-                const kycMissingCount = missingProfileDocuments.filter(
-                  (d) => getDocumentCategory(d) === "kyc",
-                ).length;
-                const expMissingCount = missingProfileDocuments.filter(
-                  (d) => getDocumentCategory(d) === "exp",
-                ).length;
-                const otherMissingCount = missingProfileDocuments.filter(
-                  (d) => getDocumentCategory(d) === "other",
-                ).length;
+                const getCatActionableMissingCount = (catId: string) =>
+                  missingProfileDocuments.filter(
+                    (d) =>
+                      (catId === "all"
+                        ? !isCibilReportDocument(d)
+                        : getDocumentCategory(d) === catId) &&
+                      (canMakerReuploadDocs ||
+                        (canUploadVisitReport && isVisitReportDocument(d))),
+                  ).length;
+
+                const allMissingCount = getCatActionableMissingCount("all");
+                const kycMissingCount = getCatActionableMissingCount("kyc");
+                const expMissingCount = getCatActionableMissingCount("exp");
+                const otherMissingCount = getCatActionableMissingCount("other");
 
                 const currentCategoryLabel =
                   docSubTab === "all"
@@ -10814,7 +10860,7 @@ export function DsaProfilePage({ id }: { id: string }) {
                               >
                                 {uploadedCount}
                               </span>
-                              {missingCount > 0 && canMakerReuploadDocs ? (
+                              {missingCount > 0 ? (
                                 <span
                                   className={cn(
                                     "inline-flex items-center justify-center px-1.5 py-0.2 rounded text-[10px] font-bold",
@@ -10910,7 +10956,10 @@ export function DsaProfilePage({ id }: { id: string }) {
                         const isAppForm = isApplicationFormDocument(doc);
                         const isDdReport = isDdReviewReportDocument(doc);
                         const isCibilReport = isCibilReportDocument(doc);
-                        const isViewOnlyDoc = isAppForm || isCibilReport;
+                        const isEmpanelmentLetter =
+                          isEmpanelmentLetterDocument(doc);
+                        const isViewOnlyDoc =
+                          isAppForm || isCibilReport || isEmpanelmentLetter;
                         const canVerifyCurrentDoc = canApproveDoc(doc);
                         const isPendingVerification =
                           canVerifyCurrentDoc &&
@@ -11036,7 +11085,8 @@ export function DsaProfilePage({ id }: { id: string }) {
                                     )}
                                     View
                                   </Button>
-                                  {canMakerReuploadDocs &&
+                                  {(canMakerReuploadDocs ||
+                                    (isVisitReport && canUploadVisitReport)) &&
                                     !isViewOnlyDoc &&
                                     !isDdReport && (
                                       <>
@@ -11354,14 +11404,14 @@ export function DsaProfilePage({ id }: { id: string }) {
                       </div>
                     )}
 
-                    {/* Missing Documents Grid (Maker Upload) */}
-                    {categoryMissingDocs.length > 0 && canMakerReuploadDocs ? (
+                    {/* Missing Documents Grid (Maker Upload / AGM Visit Report Upload) */}
+                    {uploadableMissingDocs.length > 0 ? (
                       <div className="pt-4 border-t border-slate-100">
                         <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
                           Upload Missing Documents
                         </h4>
                         <div className="grid gap-4 lg:grid-cols-2">
-                          {categoryMissingDocs.map((document) => {
+                          {uploadableMissingDocs.map((document) => {
                             const inputId = `profile-doc-${dsa.id}-${document.document_type}`;
                             const isStaffOnly = Boolean(document.staff_only);
 
@@ -11444,10 +11494,13 @@ export function DsaProfilePage({ id }: { id: string }) {
                                               document.document_type,
                                             )
                                           ) {
+                                            const actorRole = isMakerUser
+                                              ? "Maker"
+                                              : "AGM";
                                             await adminApi.uploadDsaVisitReport(
                                               dsa.id,
                                               file,
-                                              `Uploaded by Maker (${currentUser?.name || "Maker"})`,
+                                              `Uploaded by ${actorRole} (${currentUser?.name || actorRole})`,
                                             );
                                           } else {
                                             await uploadDsaDocument(dsa.id, {
@@ -11498,14 +11551,14 @@ export function DsaProfilePage({ id }: { id: string }) {
                           })}
                         </div>
                       </div>
-                    ) : categoryMissingDocs.length > 0 &&
-                      !canMakerReuploadDocs ? (
+                    ) : null}
+                    {readonlyMissingDocs.length > 0 ? (
                       <div className="pt-4 border-t border-slate-100">
                         <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
                           Missing {currentCategoryLabel} (Pending Maker Upload)
                         </h4>
                         <div className="flex flex-wrap gap-2">
-                          {categoryMissingDocs.map((document) => (
+                          {readonlyMissingDocs.map((document) => (
                             <span
                               key={document.document_type}
                               className="text-xs px-2.5 py-1 rounded bg-slate-100 text-slate-600 border border-slate-200"
