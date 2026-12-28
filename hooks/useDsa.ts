@@ -952,7 +952,7 @@ export function useDsa() {
   );
 
   const uploadDsaDocument = useCallback(
-    async (idOrCode: number | string, payload: { file: File; document_type: string; owner_name?: string; remarks?: string; financial_year?: string }) => {
+    async (idOrCode: number | string, payload: { file: File; document_type: string; owner_name?: string; remarks?: string; financial_year?: string; replace_document_id?: number }) => {
       setActionLoading(true);
       try {
         const response = await adminApi.uploadDsaDocument(idOrCode, payload);
