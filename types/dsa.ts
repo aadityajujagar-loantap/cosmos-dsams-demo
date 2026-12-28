@@ -438,6 +438,7 @@ export interface DsaOnboardingDraft {
 export interface DsaOnboardingDraftSavePayload {
   branch_id?: number | null;
   draft_token?: string;
+  expected_updated_at?: string | null;
   dsa_type?: "INDIVIDUAL" | "ENTITY";
   current_step?: number;
   applicant_name?: string | null;

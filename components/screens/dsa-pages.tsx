@@ -501,37 +501,52 @@ export function isCibilReportDocument(docOrType?: any): boolean {
   if (!docOrType) return false;
   const rawType =
     typeof docOrType === "object"
-      ? docOrType.document_type || docOrType.type || docOrType.file_name || ""
+      ? docOrType.document_type || docOrType.type || ""
       : docOrType;
   const t = String(rawType).toUpperCase().trim();
-  return (
-    t === "CIBIL_REPORT" ||
-    t === "CIBIL_CONSUMER_REPORT" ||
-    t === "CIBIL_COMMERCIAL_REPORT" ||
-    t === "DSA_CIBIL_REPORT" ||
-    t.includes("CIBIL_REPORT") ||
-    t.includes("CIBIL_CONSUMER") ||
-    t.includes("CIBIL_COMMERCIAL") ||
-    (typeof docOrType === "object" &&
-      typeof docOrType.file_name === "string" &&
-      docOrType.file_name.toLowerCase().includes("cibil_report"))
-  );
+  if (t) {
+    return (
+      t === "CIBIL_REPORT" ||
+      t === "CIBIL_CONSUMER_REPORT" ||
+      t === "CIBIL_COMMERCIAL_REPORT" ||
+      t === "DSA_CIBIL_REPORT" ||
+      t.includes("CIBIL_REPORT") ||
+      t.includes("CIBIL_CONSUMER") ||
+      t.includes("CIBIL_COMMERCIAL")
+    );
+  }
+  if (typeof docOrType === "object" && typeof docOrType.file_name === "string") {
+    const fn = docOrType.file_name.toLowerCase().trim();
+    return (
+      fn.includes("cibil_report") ||
+      fn.includes("cibil_consumer") ||
+      fn.includes("cibil_commercial")
+    );
+  }
+  return false;
 }
 
 export function isDdReviewReportDocument(docOrType?: any): boolean {
   if (!docOrType) return false;
   const rawType =
     typeof docOrType === "object"
-      ? docOrType.document_type || docOrType.type || docOrType.file_name || ""
+      ? docOrType.document_type || docOrType.type || ""
       : docOrType;
   const t = String(rawType).toUpperCase().trim();
-  return (
-    t === "DUE_DILIGENCE_REVIEW_REPORT" ||
-    t === "DSA_DD_REVIEW_REPORT" ||
-    t.includes("DUE_DILIGENCE_REVIEW_REPORT") ||
-    t.includes("DD_REVIEW_REPORT") ||
-    t.includes("DUE DILIGENCE REVIEW REPORT")
-  );
+  if (t) {
+    return (
+      t === "DUE_DILIGENCE_REVIEW_REPORT" ||
+      t === "DSA_DD_REVIEW_REPORT" ||
+      t.includes("DUE_DILIGENCE_REVIEW_REPORT") ||
+      t.includes("DD_REVIEW_REPORT") ||
+      t.includes("DUE DILIGENCE REVIEW REPORT")
+    );
+  }
+  if (typeof docOrType === "object" && typeof docOrType.file_name === "string") {
+    const fn = docOrType.file_name.toUpperCase().trim();
+    return fn.includes("DD_REVIEW_REPORT") || fn.includes("DUE_DILIGENCE_REVIEW_REPORT");
+  }
+  return false;
 }
 
 export function isPhotographDocument(docOrType?: any): boolean {
@@ -5083,6 +5098,16 @@ export function DsaProfilePage({ id }: { id: string }) {
   }, [tab, dsa?.id, fetchDsaPortalUsers]);
 
   useEffect(() => {
+    setPreviewDoc(null);
+    setViewedDocIds(new Set());
+    setManuallyVerifiedDocIds(new Set());
+    setManuallyFailedDocIds(new Set());
+    setCheckerVerifiedDocIds(new Set());
+    setBackendDocs([]);
+    docsFetchedForDsaRef.current = null;
+  }, [dsa?.id]);
+
+  useEffect(() => {
     if (dsa?.id) {
       fetchBackendDocuments();
     }
@@ -6329,6 +6354,9 @@ const resolveStageStatus = (
           );
         }
         if (d.document_type === doc.document_type) {
+          if (typeof d.id === "number" && typeof doc.id === "number" && d.id !== doc.id) {
+            return false;
+          }
           if (doc.owner_name && d.owner_name && doc.owner_name !== d.owner_name) {
             return false;
           }
@@ -9932,38 +9960,59 @@ const resolveStageStatus = (
                               (d: any) =>
                                 getEffectiveDocStatus(d) !== "Verified",
                             );
+                            const succeededIds: Array<number | string> = [];
+                            let failedCount = 0;
+
                             await Promise.all(
                               toVerify.map(async (doc: any) => {
                                 if (typeof doc.id === "number") {
                                   try {
-                                    await updateDsaDocumentStatus(dsa.id, {
+                                    const res = await updateDsaDocumentStatus(dsa.id, {
                                       document_id: doc.id,
                                       status: "Verified",
                                       remarks: `Bulk verified by ${currentUser?.name || "Reviewer"}`,
                                     });
-                                  } catch (err) {}
+                                    if (res) {
+                                      succeededIds.push(doc.id);
+                                    } else {
+                                      failedCount++;
+                                    }
+                                  } catch {
+                                    failedCount++;
+                                  }
+                                } else if (doc.id !== undefined && doc.id !== null) {
+                                  succeededIds.push(doc.id);
                                 }
                               }),
                             );
-                            const verifiedIds = toVerify.map((d: any) => d.id);
-                            setManuallyVerifiedDocIds(
-                              (prev) => new Set([...prev, ...verifiedIds]),
-                            );
-                            setCheckerVerifiedDocIds(
-                              (prev) => new Set([...prev, ...verifiedIds]),
-                            );
-                            setManuallyFailedDocIds((prev) => {
-                              const next = new Set(prev);
-                              verifiedIds.forEach((id: any) => next.delete(id));
-                              return next;
-                            });
+                            if (succeededIds.length > 0) {
+                              setManuallyVerifiedDocIds(
+                                (prev) => new Set([...prev, ...succeededIds]),
+                              );
+                              setCheckerVerifiedDocIds(
+                                (prev) => new Set([...prev, ...succeededIds]),
+                              );
+                              setManuallyFailedDocIds((prev) => {
+                                const next = new Set(prev);
+                                succeededIds.forEach((id: any) => next.delete(id));
+                                return next;
+                              });
+                            }
                             await fetchBackendDocuments(true);
                             await fetchDsaDetail(dsa.id);
-                            toast({
-                              title: "All Partner Documents Verified",
-                              description: `All ${applicantReviewDocs.length} partner documents have been verified.`,
-                              variant: "success",
-                            });
+                            if (failedCount > 0) {
+                              toast({
+                                title: "Partial Verification Only",
+                                description: `${failedCount} document(s) could not be verified. Please verify them individually and ensure all pending documents are Checked.`,
+                                variant: "warning",
+                              });
+                            } else {
+                              toast({
+                                title: "All Partner Documents Verified",
+                                description: `All ${applicantReviewDocs.length} partner documents have been verified.`,
+                                variant: "success",
+                              });
+                            }
                           }}
                           className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 h-auto py-1.5 px-3 shadow-sm self-start sm:self-auto"
                         >
@@ -10342,18 +10391,17 @@ const resolveStageStatus = (
                                           return;
                                         }
                                         if (typeof doc.id === "number") {
-                                          try {
-                                            await updateDsaDocumentStatus(
-                                              dsa.id,
-                                              {
-                                                document_id: doc.id,
-                                                status: "Verified",
-                                                remarks: `Verified by ${currentUser?.name || "Reviewer"}`,
-                                              },
-                                            );
-                                          } catch (err) {}
+                                          const res = await updateDsaDocumentStatus(
+                                            dsa.id,
+                                            {
+                                              document_id: doc.id,
+                                              status: "Verified",
+                                              remarks: `Verified by ${currentUser?.name || "Reviewer"}`,
+                                            },
+                                          );
                                           await fetchDsaDetail(dsa.id);
                                           await fetchBackendDocuments(true);
+                                          if (!res) return;
                                         }
                                         setManuallyVerifiedDocIds(
                                           (prev) => new Set([...prev, doc.id]),
@@ -13011,15 +13059,14 @@ const resolveStageStatus = (
               if (!canApproveDoc(previewDoc)) return;
               const targetDoc = previewDoc;
               if (typeof targetDoc.id === "number") {
-                try {
-                  await updateDsaDocumentStatus(dsa.id, {
-                    document_id: targetDoc.id,
-                    status: "Verified",
-                    remarks: `Verified by ${currentUser?.name || "Reviewer"} in viewer modal`,
-                  });
-                  await fetchBackendDocuments(true);
-                  await fetchDsaDetail(dsa.id);
-                } catch (err) {}
+                const res = await updateDsaDocumentStatus(dsa.id, {
+                  document_id: targetDoc.id,
+                  status: "Verified",
+                  remarks: `Verified by ${currentUser?.name || "Reviewer"} in viewer modal`,
+                });
+                await fetchBackendDocuments(true);
+                await fetchDsaDetail(dsa.id);
+                if (!res) return;
               }
               setManuallyVerifiedDocIds(
                 (prev) => new Set([...prev, targetDoc.id]),
@@ -13043,15 +13090,14 @@ const resolveStageStatus = (
               if (!canApproveDoc(previewDoc)) return;
               const targetDoc = previewDoc;
               if (typeof targetDoc.id === "number") {
-                try {
-                  await updateDsaDocumentStatus(dsa.id, {
-                    document_id: targetDoc.id,
-                    status: "Failed",
-                    remarks: `Rejected by ${currentUser?.name || "Reviewer"} in viewer modal`,
-                  });
-                  await fetchBackendDocuments(true);
-                  await fetchDsaDetail(dsa.id);
-                } catch (err) {}
+                const res = await updateDsaDocumentStatus(dsa.id, {
+                  document_id: targetDoc.id,
+                  status: "Failed",
+                  remarks: `Rejected by ${currentUser?.name || "Reviewer"} in viewer modal`,
+                });
+                await fetchBackendDocuments(true);
+                await fetchDsaDetail(dsa.id);
+                if (!res) return;
               }
               setManuallyFailedDocIds(
                 (prev) => new Set([...prev, targetDoc.id]),

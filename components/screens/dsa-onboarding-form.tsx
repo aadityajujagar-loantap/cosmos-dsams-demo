@@ -40,7 +40,7 @@ import { useMockStore } from "@/lib/store";
 import type { DsaOnboardingDraft, DsaOnboardingDraftSavePayload } from "@/types/dsa";
 import { useToast } from "@/components/ui/toast";
 import { Button, Card, CardContent, DatePicker, Input, Label, Modal, Select } from "@/components/ui/primitives";
-import { cn, formatDate, generateDsaId } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
 
 export type OnboardingMode = "branch" | "self";
@@ -367,7 +367,8 @@ function CheckboxDropdown({
   );
 }
 
-const getDraftKey = (mode: string) => `cosmos_dsa_onboarding_v2_${mode}`;
+const getDraftKey = (mode: string, userId?: string | number | null) =>
+  userId ? `cosmos_dsa_onboarding_v2_${mode}_${userId}` : `cosmos_dsa_onboarding_v2_${mode}`;
 const SELF_DRAFT_TOKEN_KEY = "cosmos_self_onboarding_draft_token";
 
 function generateSelfDraftToken(): string {
@@ -442,10 +443,11 @@ function parseUploadedDocs(rawDocs: any): Record<string, { file: File; base64: s
   return result;
 }
 
-function readDraft(mode: string): any {
+function readDraft(mode: string, userId?: string | number | null): any {
   if (typeof window === "undefined") return null;
   try {
-    const raw = sessionStorage.getItem(getDraftKey(mode)) || localStorage.getItem(getDraftKey(mode));
+    const key = getDraftKey(mode, userId);
+    const raw = sessionStorage.getItem(key) || localStorage.getItem(key);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -522,6 +524,9 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
   const [deletingSelfDraft, setDeletingSelfDraft] = useState<boolean>(false);
 
   const activeDraftIdRef = useRef<number | null>(null);
+  const draftUpdatedAtRef = useRef<string | null>(null);
+  const submittedDsaRecordRef = useRef<any | null>(null);
+  const uploadedDocKeysRef = useRef<Set<string>>(new Set());
   const selfDraftTokenRef = useRef<string | null>(null);
   const selfDraftExistsRef = useRef<boolean>(false);
   const selfDraftActiveRef = useRef<boolean>(mode !== "self");
@@ -1077,7 +1082,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       setSubmittedDsa(data.submittedDsa);
       return;
     }
-    if (data.createdDsaId) setCreatedDsaId(data.createdDsaId);
+    if (data.createdDsaId && mode === "self") setCreatedDsaId(data.createdDsaId);
     if (data.step) setStep(data.step);
     if (data.dsaType) setDsaType(data.dsaType);
     if (data.branchId) setBranchId(String(data.branchId));
@@ -1256,6 +1261,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
           if (!draft) throw new Error("Draft application not found.");
           setActiveDraftId(draft.id);
           activeDraftIdRef.current = draft.id;
+          draftUpdatedAtRef.current = draft.updated_at ?? null;
           const payload: Record<string, any> = {
             ...(draft.payload || {}),
             dsaType: draft.payload?.dsaType || draft.dsa_type,
@@ -1391,6 +1397,9 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
 
   const clearDraft = () => {
     setCreatedDsaId(null);
+    submittedDsaRecordRef.current = null;
+    uploadedDocKeysRef.current.clear();
+    draftUpdatedAtRef.current = null;
     setActiveDraftId(null);
     activeDraftIdRef.current = null;
     pendingDraftSaveRef.current = null;
@@ -1413,10 +1422,15 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         selfDraftActiveRef.current = true;
         setSelfDraftActive(true);
       }
-      const key = getDraftKey(mode);
+      const key = getDraftKey(mode, currentUser?.id);
+      const legacyKey = getDraftKey(mode);
       try {
         localStorage.removeItem(key);
         sessionStorage.removeItem(key);
+        if (legacyKey !== key) {
+          localStorage.removeItem(legacyKey);
+          sessionStorage.removeItem(legacyKey);
+        }
       } catch (e) {
         console.warn("Failed to clear draft:", e);
       }
@@ -1545,6 +1559,8 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     setVisitReportRemarks("");
     setDeclarationAgreed(false);
     setCreatedDsaId(null);
+    submittedDsaRecordRef.current = null;
+    uploadedDocKeysRef.current.clear();
     setSubmittedDsa(null);
   };
 
@@ -1676,10 +1692,17 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         }
       } else {
         const targetId = activeDraftIdRef.current;
+        const payloadWithLock =
+          targetId && draftUpdatedAtRef.current
+            ? { ...body, expected_updated_at: draftUpdatedAtRef.current }
+            : body;
         const res = targetId
-          ? await adminApi.updateDsaDraft(targetId, body, { keepalive: canKeepalive })
+          ? await adminApi.updateDsaDraft(targetId, payloadWithLock, { keepalive: canKeepalive })
           : await adminApi.createDsaDraft(body, { keepalive: canKeepalive });
         const saved = res?.data;
+        if (saved?.updated_at) {
+          draftUpdatedAtRef.current = saved.updated_at;
+        }
         if (saved?.id && !targetId) {
           activeDraftIdRef.current = saved.id;
           setActiveDraftId(saved.id);
@@ -1697,8 +1720,18 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         pendingDraftSaveRef.current = null;
       }
       setDraftStatus("saved");
-    } catch (err) {
+    } catch (err: any) {
       console.warn("Failed to save DSA onboarding draft:", err);
+      if (err?.status === 409) {
+        pendingDraftSaveRef.current = null;
+        setDraftStatus("error");
+        toast({
+          title: "Draft Modified by Another User",
+          description: err?.data?.message || err?.message || "Another user in your branch updated this draft. Reload the page to see latest changes.",
+          variant: "destructive",
+        });
+        return;
+      }
       setDraftStatus("error");
     } finally {
       draftSaveInFlightRef.current = false;
@@ -1706,13 +1739,13 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         void flushBackendDraft(false);
       }
     }
-  }, [mode]);
+  }, [mode, toast]);
 
   // Persist draft state in database (both Branch Maker multiple drafts and Self-Onboarding single draft)
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
-      const key = getDraftKey(mode);
+      const key = getDraftKey(mode, currentUser?.id);
       if (submittedDsa) {
         sessionStorage.removeItem(key);
         localStorage.removeItem(key);
@@ -1731,7 +1764,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       }
 
       const draft = {
-        createdDsaId,
+        ...(mode === "self" ? { createdDsaId } : {}),
         step,
         dsaType,
         branchId,
@@ -3491,23 +3524,29 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         }
       }
 
-      let resultDsa: any = null;
-      let dsaId: number | string = "";
+      let resultDsa: any = submittedDsaRecordRef.current;
+      let dsaId: number | string = resultDsa?.id || resultDsa?.dsa_code || "";
 
-      if (mode === "self") {
-        if (selfDraftTokenRef.current) {
-          payload.draft_token = selfDraftTokenRef.current;
+      if (!resultDsa || !dsaId) {
+        if (mode === "self") {
+          if (selfDraftTokenRef.current) {
+            payload.draft_token = selfDraftTokenRef.current;
+          }
+          const res = await adminApi.submitSelfOnboarding(payload);
+          resultDsa = res?.data ?? res;
+          dsaId = resultDsa?.id || resultDsa?.dsa_code || "";
+        } else {
+          if (activeDraftIdRef.current) {
+            payload.draft_id = activeDraftIdRef.current;
+          }
+          const res = await adminApi.submitBranchOnboarding(payload);
+          resultDsa = res?.data ?? res;
+          dsaId = resultDsa?.id || resultDsa?.dsa_code || "";
         }
-        const res = await adminApi.submitSelfOnboarding(payload);
-        resultDsa = res?.data ?? res;
-        dsaId = resultDsa?.id || resultDsa?.dsa_code || createdDsaId || generateDsaId();
-      } else {
-        if (activeDraftIdRef.current) {
-          payload.draft_id = activeDraftIdRef.current;
+        if (!dsaId) {
+          throw new Error("Application submission did not return a valid DSA identifier. Please retry.");
         }
-        const res = await adminApi.submitBranchOnboarding(payload);
-        resultDsa = res?.data ?? res;
-        dsaId = resultDsa?.id || resultDsa?.dsa_code || createdDsaId || generateDsaId();
+        submittedDsaRecordRef.current = resultDsa;
       }
 
       if (resultDsa?.id) {
@@ -3516,6 +3555,10 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
 
       const docEntries = Object.entries(uploadedDocs);
       for (const [docType, docData] of docEntries) {
+        const uploadSig = `${docType}:${docData.name}:${docData.size}`;
+        if (uploadedDocKeysRef.current.has(uploadSig)) {
+          continue;
+        }
         try {
           if (docType === "visit_report" && mode === "branch") {
             await adminApi.uploadDsaVisitReport(dsaId, docData.file, visitReportRemarks);
@@ -3531,6 +3574,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
               remarks: isItrDoc && selectedFy ? `Financial Year: ${selectedFy}` : "Attached during onboarding",
             });
           }
+          uploadedDocKeysRef.current.add(uploadSig);
         } catch (uploadErr: any) {
           console.error(`Doc upload failure for ${docType}:`, uploadErr);
           const docDef = currentDocList.find((d) => d.type === docType);
