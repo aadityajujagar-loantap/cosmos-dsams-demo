@@ -284,3 +284,95 @@ export function getDsaDisplayStatus(dsa: any): string {
 
   return onboardingStatus || "PENDING";
 }
+
+export const LEAD_CONSTITUTIONS: Array<{ key: string; label: string }> = [
+  { key: "Individual", label: "Individual" },
+  { key: "Proprietory", label: "Proprietory" },
+  { key: "Partnership", label: "Partnership" },
+  { key: "LLP", label: "Limited Liability Partnership (LLP)" },
+  { key: "Pvt. Ltd.", label: "Pvt. Ltd. Company" },
+  { key: "Public Ltd.", label: "Public Ltd. Company" },
+  { key: "Trust", label: "Charitable Trust" },
+  { key: "Co-op.Society", label: "Co-op. Society" },
+];
+
+export const NON_INDIVIDUAL_CONSTITUTIONS = LEAD_CONSTITUTIONS.filter((c) => c.key !== "Individual");
+
+export function isIndividualConstitution(constitution?: string | null): boolean {
+  if (!constitution) return true;
+  return ["Individual", "Retired", "housewife", "Housewife", "other", "Other"].includes(constitution);
+}
+
+export function buildStateDropdownOptions(
+  states: Array<{ state_code?: string; state_name?: string }>,
+  branches: Array<{ state?: string }>,
+  currentState?: string | null
+): string[] {
+  const byLower = new Map<string, string>();
+  const add = (val?: string | null) => {
+    const trimmed = String(val || "").trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (!byLower.has(key)) byLower.set(key, trimmed);
+  };
+  states.forEach((s) => add(s.state_name));
+  branches.forEach((b) => add(b.state));
+  add(currentState);
+  return Array.from(byLower.values()).sort((a, b) => a.localeCompare(b));
+}
+
+export function buildCityDropdownOptions(
+  selectedState: string | undefined | null,
+  states: Array<{ state_code?: string; state_name?: string }>,
+  districts: Array<{ district_name?: string; state_code?: string }>,
+  branches: Array<{ city?: string; state?: string; district_code?: string }>,
+  currentCity?: string | null
+): string[] {
+  const normState = String(selectedState || "").trim().toLowerCase();
+  const matchedState = states.find(
+    (s) => String(s.state_name || "").trim().toLowerCase() === normState
+  );
+  const stateCodeLower = String(matchedState?.state_code || "").trim().toLowerCase();
+
+  const byLower = new Map<string, string>();
+  const add = (val?: string | null) => {
+    const trimmed = String(val || "").trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (!byLower.has(key)) byLower.set(key, trimmed);
+  };
+
+  districts
+    .filter((d) => !stateCodeLower || String(d.state_code || "").trim().toLowerCase() === stateCodeLower)
+    .forEach((d) => add(d.district_name));
+
+  branches
+    .filter((b) => !normState || String(b.state || "").trim().toLowerCase() === normState)
+    .forEach((b) => add(b.city));
+
+  add(currentCity);
+  return Array.from(byLower.values()).sort((a, b) => a.localeCompare(b));
+}
+
+export function resolveLocationFromBranch(
+  branch: { city?: string; state?: string } | undefined,
+  states: Array<{ state_code?: string; state_name?: string }>,
+  districts: Array<{ district_name?: string; state_code?: string }>,
+  fallback: { city?: string; state?: string } = {}
+): { city: string; state: string } {
+  const rawState = String(branch?.state || fallback.state || "").trim();
+  const matchedState = states.find(
+    (s) => String(s.state_name || "").trim().toLowerCase() === rawState.toLowerCase()
+  );
+  const state = matchedState?.state_name || rawState;
+  const stateCodeLower = String(matchedState?.state_code || "").trim().toLowerCase();
+
+  const rawCity = String(branch?.city || fallback.city || "").trim();
+  const matchedDistrict = districts.find(
+    (d) =>
+      (!stateCodeLower || String(d.state_code || "").trim().toLowerCase() === stateCodeLower) &&
+      String(d.district_name || "").trim().toLowerCase() === rawCity.toLowerCase()
+  );
+  const city = matchedDistrict?.district_name || rawCity;
+  return { city, state };
+}
