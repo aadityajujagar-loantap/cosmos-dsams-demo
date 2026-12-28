@@ -65,47 +65,64 @@ import {
   LeadFacility,
   LeadCbsStatusCheck,
 } from "@/apis/lead";
-import { fetchLoanProducts, fetchLoanTypesByProduct, getMasterValues, verifyPanAdvance, fetchBranchesDropdown, fetchDsasDropdown } from "@/apis/admin";
+import { adminApi, fetchLoanProducts, fetchLoanTypesByProduct, getMasterValues, verifyPanAdvance, fetchBranchesDropdown, fetchDsasDropdown } from "@/apis/admin";
 import { PageHeader } from "@/components/module";
-import { Button, Card, CardContent, CardHeader, Modal, StatusBadge, Tabs, Input, Select, Label, DatePicker } from "@/components/ui/primitives";
+import { Button, Card, CardContent, CardHeader, Modal, StatusBadge, Tabs, Input, Select, Label, DatePicker, Textarea } from "@/components/ui/primitives";
 import { useMockStore } from "@/lib/store";
 import { useToast } from "@/components/ui/toast";
-import { formatCurrency, formatDate, parseDobToIso, calculateAgeFromDob, cn, formatStatusLabel } from "@/lib/utils";
+import {
+  formatCurrency,
+  formatDate,
+  parseDobToIso,
+  calculateAgeFromDob,
+  cn,
+  formatStatusLabel,
+  LEAD_CONSTITUTIONS,
+  isIndividualConstitution,
+  buildStateDropdownOptions,
+  buildCityDropdownOptions,
+  resolveLocationFromBranch,
+} from "@/lib/utils";
 import { getLoanPurposeOptionsFromApi } from "@/lib/loan-purpose";
 
-function getConstitutionsForOccupation(employmentType?: string): Array<{ key: string; label: string }> {
-  if (!employmentType) return [];
-  const normalized = employmentType.toLowerCase().replace(/[-_ ]/g, "");
-
-  if (normalized === "salaried") {
-    return [{ key: "Individual", label: "Individual" }];
-  }
-  if (normalized === "selfemployedprofessional") {
-    return [{ key: "Individual", label: "Individual" }];
-  }
-  if (normalized === "selfemployed") {
-    return [
-      { key: "Proprietory", label: "Proprietory" },
-      { key: "Partnership", label: "Partnership" },
-      { key: "LLP", label: "LLP" },
-      { key: "Pvt. Ltd.", label: "Pvt. Ltd." },
-      { key: "Public Ltd.", label: "Public Ltd." },
-      { key: "Trust", label: "Trust" },
-      { key: "Co-op.Society", label: "Co-op.Society" },
-    ];
-  }
-  if (normalized === "retired") {
-    return [{ key: "Retired", label: "Retired" }];
-  }
-  if (normalized === "housewife") {
-    return [{ key: "housewife", label: "housewife" }];
-  }
-  if (normalized === "other") {
-    return [{ key: "other", label: "other" }];
-  }
-
-  return [{ key: "Individual", label: "Individual" }];
-}
+const INITIAL_CREATE_FORM: Partial<LeadData> = {
+  DSACode: "",
+  dsa_code: "",
+  constitution: "Individual",
+  pincode: "",
+  city: "",
+  state: "",
+  Branch_id: "",
+  title: "",
+  first_name: "",
+  middle_name: "",
+  last_name: "",
+  gender: "",
+  dob: "",
+  age: undefined,
+  address: "",
+  mobile: "",
+  email: "",
+  employment_type: "",
+  occupation_type: "",
+  employer_business_name: "",
+  avg_gross_monthly_income: undefined,
+  avg_net_monthly_income: undefined,
+  existing_monthly_repayment_obligation: undefined,
+  entity_name: "",
+  doi: "",
+  business_address: "",
+  proprietor_partner_director_name: "",
+  avg_annual_gross_income: undefined,
+  avg_annual_net_income: undefined,
+  annual_gross_turnover_last_fy: undefined,
+  pan_no: "",
+  loan_product_id: undefined,
+  loan_type_id: undefined,
+  loan_purpose: "",
+  loan_amount_required: 0,
+  loan_period_months: 0,
+};
 
 function SearchableDsaSelect({
   dsaList,
@@ -657,6 +674,8 @@ export function LeadManagementScreen() {
   const [products, setProducts] = useState<any[]>([]);
   const [loanTypes, setLoanTypes] = useState<any[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
+  const [states, setStates] = useState<any[]>([]);
+  const [districts, setDistricts] = useState<any[]>([]);
   const [titles, setTitles] = useState<any[]>([]);
   const [genders, setGenders] = useState<any[]>([]);
   const [employmentTypes, setEmploymentTypes] = useState<any[]>([]);
@@ -688,40 +707,7 @@ export function LeadManagementScreen() {
   const [otpMessage, setOtpMessage] = useState<string | null>(null);
 
   // Create Form State
-  const [createForm, setCreateForm] = useState<Partial<LeadData>>({
-    DSACode: "",
-    dsa_code: "",
-    constitution: "Individual",
-    pincode: "",
-    city: "",
-    state: "",
-    Branch_id: "",
-    title: "",
-    first_name: "",
-    middle_name: "",
-    last_name: "",
-    gender: "",
-    dob: "",
-    age: undefined,
-    address: "",
-    mobile: "",
-    email: "",
-    employment_type: "",
-    occupation_type: "",
-    employer_business_name: "",
-    avg_gross_monthly_income: undefined,
-    avg_net_monthly_income: undefined,
-    existing_monthly_repayment_obligation: undefined,
-    entity_name: "",
-    doi: "",
-    business_address: "",
-    pan_no: "",
-    loan_product_id: undefined,
-    loan_type_id: undefined,
-    loan_purpose: "",
-    loan_amount_required: 0,
-    loan_period_months: 0,
-  });
+  const [createForm, setCreateForm] = useState<Partial<LeadData>>(INITIAL_CREATE_FORM);
 
   // Action Form States
   const [queryText, setQueryText] = useState("");
@@ -756,9 +742,11 @@ export function LeadManagementScreen() {
     if (masterLoaded || masterLoading) return;
     try {
       setMasterLoading(true);
-      const [prodRes, branchRes, titleRes, genderRes, empRes, occRes, devRes, purpRes, dsaRes, constRes] = await Promise.all([
+      const [prodRes, branchRes, stateRes, distRes, titleRes, genderRes, empRes, occRes, devRes, purpRes, dsaRes, constRes] = await Promise.all([
         fetchLoanProducts(),
         fetchBranchesDropdown(),
+        adminApi.getStatesDropdown().catch(() => ({ data: [] })),
+        adminApi.getDistrictsDropdown("").catch(() => ({ data: [] })),
         getMasterValues({ group: "title" }),
         getMasterValues({ group: "gender" }),
         getMasterValues({ group: "employment_type" }),
@@ -774,6 +762,12 @@ export function LeadManagementScreen() {
 
       const branchItems = branchRes?.data || branchRes || [];
       setBranches(Array.isArray(branchItems) ? branchItems : []);
+
+      const stateItems = stateRes?.data || stateRes || [];
+      setStates(Array.isArray(stateItems) ? stateItems : []);
+
+      const distItems = distRes?.data || distRes || [];
+      setDistricts(Array.isArray(distItems) ? distItems : []);
 
       setTitles(Array.isArray(titleRes?.data || titleRes) ? (titleRes?.data || titleRes) : []);
       setGenders(Array.isArray(genderRes?.data || genderRes) ? (genderRes?.data || genderRes) : []);
@@ -929,22 +923,32 @@ const setFilters = (newFilters: {
       return;
     }
 
-    const fullName =
-      [createForm.first_name, createForm.middle_name, createForm.last_name]
-        .map((s) => (s || "").trim())
-        .filter(Boolean)
-        .join(" ") || (createForm.entity_name || "").trim();
+    const isIndividual = isIndividualConstitution(createForm.constitution);
+    const fullName = isIndividual
+      ? [createForm.first_name, createForm.middle_name, createForm.last_name]
+          .map((s) => (s || "").trim())
+          .filter(Boolean)
+          .join(" ")
+      : (createForm.entity_name || "").trim();
 
     if (!fullName) {
-      setPanMessage("Please enter Applicant Name (First & Last Name) before verifying PAN.");
+      setPanMessage(
+        isIndividual
+          ? "Please enter Applicant Name (First & Last Name) before verifying PAN."
+          : "Please enter Entity Name before verifying PAN."
+      );
       setPanVerified(false);
       setPanMeta(null);
       return;
     }
 
-    const dob = (createForm.dob || createForm.doi || "").trim();
+    const dob = ((isIndividual ? createForm.dob : createForm.doi) || "").trim();
     if (!dob) {
-      setPanMessage("Please enter Date of Birth before verifying PAN.");
+      setPanMessage(
+        isIndividual
+          ? "Please enter Date of Birth before verifying PAN."
+          : "Please enter Date of Incorporation before verifying PAN."
+      );
       setPanVerified(false);
       setPanMeta(null);
       return;
@@ -1153,12 +1157,20 @@ const setFilters = (newFilters: {
       toast({ title: "Validation Error", description: "Please select a DSA Partner / DSA Code", variant: "error" });
       return;
     }
+    if (!createForm.constitution) {
+      toast({ title: "Validation Error", description: "Please select constitution type", variant: "error" });
+      return;
+    }
     if (!createForm.Branch_id) {
       toast({ title: "Validation Error", description: "Please select a branch location", variant: "error" });
       return;
     }
-    if (!createForm.city?.trim() || !createForm.state?.trim()) {
-      toast({ title: "Validation Error", description: "City and state are required for the selected branch", variant: "error" });
+    if (!createForm.state?.trim() || !createForm.city?.trim()) {
+      toast({ title: "Validation Error", description: "Please select State and City", variant: "error" });
+      return;
+    }
+    if (!/^\d{6}$/.test((createForm.pincode || "").trim())) {
+      toast({ title: "Validation Error", description: "Please enter a valid 6-digit Pincode", variant: "error" });
       return;
     }
     if (!createForm.pan_no || (createForm.pan_no || "").length !== 10) {
@@ -1173,36 +1185,108 @@ const setFilters = (newFilters: {
       toast({ title: "Validation Error", description: "Please enter a valid 10-digit mobile number", variant: "error" });
       return;
     }
-    if (!createForm.first_name?.trim()) {
-      toast({ title: "Validation Error", description: "Please enter applicant first name", variant: "error" });
+    const emailTrimmed = (createForm.email || "").trim();
+    if (!emailTrimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrimmed)) {
+      toast({ title: "Validation Error", description: "Please enter a valid email address", variant: "error" });
       return;
     }
-    if (!createForm.last_name?.trim()) {
-      toast({ title: "Validation Error", description: "Please enter applicant last name", variant: "error" });
+
+    const isIndividual = isIndividualConstitution(createForm.constitution);
+    if (isIndividual) {
+      if (!createForm.title?.trim()) {
+        toast({ title: "Validation Error", description: "Please choose applicant title", variant: "error" });
+        return;
+      }
+      if (!createForm.first_name?.trim()) {
+        toast({ title: "Validation Error", description: "Please enter applicant first name", variant: "error" });
+        return;
+      }
+      if (!createForm.last_name?.trim()) {
+        toast({ title: "Validation Error", description: "Please enter applicant last name", variant: "error" });
+        return;
+      }
+      if (!createForm.gender?.trim()) {
+        toast({ title: "Validation Error", description: "Please choose gender", variant: "error" });
+        return;
+      }
+      if (!createForm.dob) {
+        toast({ title: "Validation Error", description: "Please select date of birth", variant: "error" });
+        return;
+      }
+      const computedAge = calculateAgeFromDob(createForm.dob);
+      if (computedAge === undefined || computedAge < 18 || computedAge > 70) {
+        toast({
+          title: "Validation Error",
+          description: `Applicant age must be between 18 and 70 years.${computedAge !== undefined ? ` Calculated age: ${computedAge}` : ""}`,
+          variant: "error",
+        });
+        return;
+      }
+      if (!createForm.address?.trim()) {
+        toast({ title: "Validation Error", description: "Please enter residential address", variant: "error" });
+        return;
+      }
+      if (!createForm.employment_type) {
+        toast({ title: "Validation Error", description: "Please select occupation type", variant: "error" });
+        return;
+      }
+      if (!createForm.occupation_type) {
+        toast({ title: "Validation Error", description: "Please select nature of business activities", variant: "error" });
+        return;
+      }
+      if (!createForm.employer_business_name?.trim()) {
+        toast({ title: "Validation Error", description: "Please enter employer / business entity name", variant: "error" });
+        return;
+      }
+      if (createForm.avg_gross_monthly_income === undefined || createForm.avg_net_monthly_income === undefined) {
+        toast({ title: "Validation Error", description: "Please enter Average Gross and Average Net monthly income", variant: "error" });
+        return;
+      }
+      if (Number(createForm.avg_gross_monthly_income) <= Number(createForm.avg_net_monthly_income)) {
+        toast({ title: "Validation Error", description: "Gross Income should be greater than Net Income.", variant: "error" });
+        return;
+      }
+    } else {
+      if (!createForm.entity_name?.trim()) {
+        toast({ title: "Validation Error", description: "Please enter Entity Name", variant: "error" });
+        return;
+      }
+      if (!createForm.doi) {
+        toast({ title: "Validation Error", description: "Please select Date of Incorporation (DOI)", variant: "error" });
+        return;
+      }
+      if (!createForm.business_address?.trim()) {
+        toast({ title: "Validation Error", description: "Please enter Business Address", variant: "error" });
+        return;
+      }
+      if (!createForm.proprietor_partner_director_name?.trim()) {
+        toast({ title: "Validation Error", description: "Please enter Name of Proprietor / Partner / Director", variant: "error" });
+        return;
+      }
+      if (createForm.avg_annual_gross_income === undefined || createForm.avg_annual_net_income === undefined) {
+        toast({ title: "Validation Error", description: "Please enter Annual Gross and Net Total Income", variant: "error" });
+        return;
+      }
+      if (Number(createForm.avg_annual_gross_income) <= Number(createForm.avg_annual_net_income)) {
+        toast({ title: "Validation Error", description: "Annual Gross Income should be greater than Annual Net Income.", variant: "error" });
+        return;
+      }
+      if (createForm.annual_gross_turnover_last_fy === undefined) {
+        toast({ title: "Validation Error", description: "Please enter Annual Gross Sales Turnover (Last FY)", variant: "error" });
+        return;
+      }
+    }
+
+    if (createForm.existing_monthly_repayment_obligation === undefined) {
+      toast({ title: "Validation Error", description: "Please enter existing monthly repayment obligation", variant: "error" });
       return;
     }
-    if (!createForm.dob) {
-      toast({ title: "Validation Error", description: "Please select date of birth", variant: "error" });
+    if (!createForm.loan_product_id) {
+      toast({ title: "Validation Error", description: "Please select Loan Product", variant: "error" });
       return;
     }
-    if (!createForm.address?.trim()) {
-      toast({ title: "Validation Error", description: "Please enter residential address", variant: "error" });
-      return;
-    }
-    if (!createForm.employment_type) {
-      toast({ title: "Validation Error", description: "Please select occupation type", variant: "error" });
-      return;
-    }
-    if (!createForm.constitution) {
-      toast({ title: "Validation Error", description: "Please select constitution type", variant: "error" });
-      return;
-    }
-    if (!createForm.employer_business_name?.trim()) {
-      toast({ title: "Validation Error", description: "Please enter employer / business entity name", variant: "error" });
-      return;
-    }
-    if (!createForm.loan_product_id || !createForm.loan_type_id) {
-      toast({ title: "Validation Error", description: "Please select Loan Product & Type", variant: "error" });
+    if (loanTypes.length > 0 && !createForm.loan_type_id) {
+      toast({ title: "Validation Error", description: "Please select Loan Type", variant: "error" });
       return;
     }
     if (!createForm.loan_purpose) {
@@ -1218,26 +1302,52 @@ const setFilters = (newFilters: {
       return;
     }
 
-    const grossMonthly = Number(createForm.avg_gross_monthly_income || 0);
-    const netMonthly = Number(createForm.avg_net_monthly_income || 0);
-    if (createForm.avg_gross_monthly_income && createForm.avg_net_monthly_income && grossMonthly <= netMonthly) {
-      toast({ title: "Validation Error", description: "Gross Income should be greater than Net Income.", variant: "error" });
-      return;
-    }
-
     try {
       setSubmittingLead(true);
-      const payload = {
+      const payload: Record<string, any> = {
         ...createForm,
+        email: emailTrimmed,
+        pincode: (createForm.pincode || "").trim(),
         DSACode: resolvedDsaCode || (createForm as any).DSACode,
         dsa_code: resolvedDsaCode || (createForm as any).dsa_code,
       };
+      if (isIndividual) {
+        delete payload.entity_name;
+        delete payload.doi;
+        delete payload.business_address;
+        delete payload.proprietor_partner_director_name;
+        delete payload.avg_annual_gross_income;
+        delete payload.avg_annual_net_income;
+        delete payload.annual_gross_turnover_last_fy;
+      } else {
+        delete payload.title;
+        delete payload.first_name;
+        delete payload.middle_name;
+        delete payload.last_name;
+        delete payload.gender;
+        delete payload.dob;
+        delete payload.age;
+        delete payload.address;
+        delete payload.employment_type;
+        delete payload.occupation_type;
+        delete payload.employer_business_name;
+        delete payload.avg_gross_monthly_income;
+        delete payload.avg_net_monthly_income;
+      }
+      if (!payload.loan_type_id) delete payload.loan_type_id;
+
       const res = await createLead(payload as LeadData);
       if (res?.status === "success") {
         toast({ title: "Success", description: "Lead created successfully", variant: "success" });
         setPanVerified(false);
         setPanMeta(null);
         setPanMessage(null);
+        setLoanTypes([]);
+        setCreateForm({
+          ...INITIAL_CREATE_FORM,
+          DSACode: !isBankUser ? (resolvedDsaCode || "") : "",
+          dsa_code: !isBankUser ? (resolvedDsaCode || "") : "",
+        });
         setIsCreateModalOpen(false);
         loadLeadDataOnly();
       }
@@ -1749,13 +1859,15 @@ const setFilters = (newFilters: {
                 }
               } catch {}
               const resolved = currentUser?.code || (currentUser as any)?.dsa_code || storedDsaCode || (currentUser as any)?.ticket_no;
-              if (!isBankUser && resolved) {
-                setCreateForm((prev) => ({
-                  ...prev,
-                  DSACode: resolved,
-                  dsa_code: resolved,
-                }));
-              }
+              setCreateForm({
+                ...INITIAL_CREATE_FORM,
+                DSACode: !isBankUser && resolved ? resolved : "",
+                dsa_code: !isBankUser && resolved ? resolved : "",
+              });
+              setLoanTypes([]);
+              setPanVerified(false);
+              setPanMeta(null);
+              setPanMessage(null);
               setIsCreateModalOpen(true);
             }}
             type="button"
@@ -2259,69 +2371,174 @@ const setFilters = (newFilters: {
                     </div>
                   )}
 
-                <div className="flex flex-col">
-                  <div className="h-5 flex items-center">
-                    <Label className="text-xs font-bold text-slate-700 leading-none">
-                      Branch Location <span className="text-rose-500 font-bold">*</span>
-                    </Label>
-                  </div>
-                  <Select
-                    searchable
-                    searchPlaceholder="Search branch name or code..."
-                    value={createForm.Branch_id || ""}
-                    onChange={(e) => {
-                      const branchCode = e.target.value;
-                      const selectedBranch = branches.find(
-                        (b) => (b.branch_code || b.id) == branchCode
-                      );
-                      setCreateForm((prev: any) => ({
-                        ...prev,
-                        Branch_id: branchCode,
-                        city: selectedBranch?.city || prev.city || "",
-                        state: selectedBranch?.state || prev.state || "",
-                      }));
-                    }}
-                    className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
-                  >
-                    <option value="">-- Choose Branch Location --</option>
-                    {branches.map((b) => (
-                      <option key={b.branch_code || b.id} value={b.branch_code || b.id}>
-                        {b.branch_name || b.name} ({b.branch_code || b.code})
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                   <div className="flex flex-col">
                     <div className="h-5 flex items-center">
                       <Label className="text-xs font-bold text-slate-700 leading-none">
-                        City <span className="text-rose-500 font-bold">*</span>
+                        Branch Location <span className="text-rose-500 font-bold">*</span>
                       </Label>
                     </div>
-                    <Input
-                      type="text"
-                      required
-                      placeholder="City"
-                      value={createForm.city || ""}
-                      onChange={(e) => setCreateForm({ ...createForm, city: e.target.value })}
-                      className="mt-1.5 text-xs sm:text-sm h-9 bg-slate-50"
-                    />
+                    <Select
+                      searchable
+                      searchPlaceholder="Search branch name or code..."
+                      value={createForm.Branch_id || ""}
+                      onChange={(e) => {
+                        const branchCode = e.target.value;
+                        const selectedBranch = branches.find(
+                          (b) => (b.branch_code || b.id) == branchCode
+                        );
+                        const resolvedLoc = resolveLocationFromBranch(
+                          selectedBranch,
+                          states,
+                          districts,
+                          { city: createForm.city, state: createForm.state }
+                        );
+                        setCreateForm((prev: any) => ({
+                          ...prev,
+                          Branch_id: branchCode,
+                          city: resolvedLoc.city,
+                          state: resolvedLoc.state,
+                        }));
+                      }}
+                      className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
+                    >
+                      <option value="">-- Choose Branch Location --</option>
+                      {branches.map((b) => (
+                        <option key={b.branch_code || b.id} value={b.branch_code || b.id}>
+                          {b.branch_name || b.name} ({b.branch_code || b.code})
+                        </option>
+                      ))}
+                    </Select>
                   </div>
 
+                  <div className="flex flex-col">
+                    <div className="h-5 flex items-center">
+                      <Label className="text-xs font-bold text-slate-700 leading-none">
+                        Constitution <span className="text-rose-500 font-bold">*</span>
+                      </Label>
+                    </div>
+                    <Select
+                      required
+                      value={createForm.constitution || "Individual"}
+                      onChange={(e) => {
+                        const nextConst = e.target.value;
+                        const nextInd = isIndividualConstitution(nextConst);
+                        const prevInd = isIndividualConstitution(createForm.constitution);
+                        const selectedProd = products.find((p) => Number(p.id) === Number(createForm.loan_product_id));
+                        const prodName = (selectedProd?.name || selectedProd?.product_name || "").toLowerCase();
+                        const clearProduct = !nextInd && (prodName.includes("home loan") || prodName.includes("education loan"));
+                        if (clearProduct) setLoanTypes([]);
+                        setCreateForm((prev) => ({
+                          ...prev,
+                          constitution: nextConst,
+                          ...(nextInd !== prevInd
+                            ? {
+                                title: "",
+                                first_name: "",
+                                middle_name: "",
+                                last_name: "",
+                                gender: "",
+                                dob: "",
+                                age: undefined,
+                                address: "",
+                                employment_type: "",
+                                occupation_type: "",
+                                employer_business_name: "",
+                                avg_gross_monthly_income: undefined,
+                                avg_net_monthly_income: undefined,
+                                entity_name: "",
+                                doi: "",
+                                business_address: "",
+                                proprietor_partner_director_name: "",
+                                avg_annual_gross_income: undefined,
+                                avg_annual_net_income: undefined,
+                                annual_gross_turnover_last_fy: undefined,
+                              }
+                            : {}),
+                          ...(clearProduct
+                            ? { loan_product_id: undefined, loan_type_id: undefined, loan_purpose: "" }
+                            : {}),
+                        }));
+                        setPanVerified(false);
+                        setPanMeta(null);
+                        setPanMessage(null);
+                      }}
+                      className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
+                    >
+                      {LEAD_CONSTITUTIONS.map((c) => (
+                        <option key={c.key} value={c.key}>{c.label}</option>
+                      ))}
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
                   <div className="flex flex-col">
                     <div className="h-5 flex items-center">
                       <Label className="text-xs font-bold text-slate-700 leading-none">
                         State <span className="text-rose-500 font-bold">*</span>
                       </Label>
                     </div>
+                    <Select
+                      searchable
+                      required
+                      searchPlaceholder="Search state..."
+                      value={createForm.state || ""}
+                      onChange={(e) => {
+                        const nextState = e.target.value;
+                        const nextCities = buildCityDropdownOptions(nextState, states, districts, branches, "");
+                        const keepCity = nextCities.find(
+                          (c) => c.toLowerCase() === (createForm.city || "").trim().toLowerCase()
+                        ) || "";
+                        setCreateForm((prev) => ({ ...prev, state: nextState, city: keepCity }));
+                      }}
+                      className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
+                    >
+                      <option value="">-- Choose State --</option>
+                      {buildStateDropdownOptions(states, branches, createForm.state).map((st) => (
+                        <option key={st} value={st}>{st}</option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  <div className="flex flex-col">
+                    <div className="h-5 flex items-center">
+                      <Label className="text-xs font-bold text-slate-700 leading-none">
+                        City <span className="text-rose-500 font-bold">*</span>
+                      </Label>
+                    </div>
+                    <Select
+                      searchable
+                      required
+                      searchPlaceholder="Search city..."
+                      value={createForm.city || ""}
+                      onChange={(e) => setCreateForm({ ...createForm, city: e.target.value })}
+                      className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
+                    >
+                      <option value="">-- Choose City --</option>
+                      {buildCityDropdownOptions(createForm.state, states, districts, branches, createForm.city).map((ct) => (
+                        <option key={ct} value={ct}>{ct}</option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  <div className="flex flex-col">
+                    <div className="h-5 flex items-center">
+                      <Label className="text-xs font-bold text-slate-700 leading-none">
+                        Pincode <span className="text-rose-500 font-bold">*</span>
+                      </Label>
+                    </div>
                     <Input
                       type="text"
                       required
-                      placeholder="State"
-                      value={createForm.state || ""}
-                      onChange={(e) => setCreateForm({ ...createForm, state: e.target.value })}
-                      className="mt-1.5 text-xs sm:text-sm h-9 bg-slate-50"
+                      inputMode="numeric"
+                      maxLength={6}
+                      placeholder="400001"
+                      value={createForm.pincode || ""}
+                      onChange={(e) =>
+                        setCreateForm({ ...createForm, pincode: e.target.value.replace(/\D/g, "").slice(0, 6) })
+                      }
+                      className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
                     />
                   </div>
                 </div>
@@ -2336,13 +2553,16 @@ const setFilters = (newFilters: {
                     </div>
                     <div>
                       <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                        Applicant Demographics & Financials
+                        {isIndividualConstitution(createForm.constitution)
+                          ? "Applicant Demographics & Financials"
+                          : "Entity Profile & Financials"}
                       </h4>
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-5">
+                {isIndividualConstitution(createForm.constitution) ? (
+                  <div className="space-y-5">
                     {/* Individual Demographics */}
                     <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
                       <div className="flex items-center justify-between border-b border-slate-200/60 pb-2.5">
@@ -2357,6 +2577,7 @@ const setFilters = (newFilters: {
                             </Label>
                           </div>
                           <Select
+                            required
                             value={createForm.title || ""}
                             onChange={(e) => setCreateForm({ ...createForm, title: e.target.value })}
                             className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
@@ -2436,6 +2657,7 @@ const setFilters = (newFilters: {
                             </Label>
                           </div>
                           <Select
+                            required
                             value={createForm.gender || ""}
                             onChange={(e) => setCreateForm({ ...createForm, gender: e.target.value })}
                             className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
@@ -2475,10 +2697,21 @@ const setFilters = (newFilters: {
                           </div>
                           {(() => {
                             const displayedAge = createForm.age ?? calculateAgeFromDob(createForm.dob);
+                            const outOfRange = displayedAge !== undefined && (displayedAge < 18 || displayedAge > 70);
                             return (
-                              <div className="mt-1.5 h-9 border border-slate-200 rounded-lg px-3 bg-white font-mono text-slate-700 flex items-center justify-between text-xs sm:text-sm">
-                                <span>{displayedAge !== undefined ? `${displayedAge} Years` : "--"}</span>
-                              </div>
+                              <>
+                                <div className={cn(
+                                  "mt-1.5 h-9 border rounded-lg px-3 bg-white font-mono flex items-center justify-between text-xs sm:text-sm",
+                                  outOfRange ? "border-rose-300 text-rose-700" : "border-slate-200 text-slate-700"
+                                )}>
+                                  <span>{displayedAge !== undefined ? `${displayedAge} Years` : "--"}</span>
+                                </div>
+                                {outOfRange && (
+                                  <p className="text-[11px] text-rose-600 font-semibold mt-1">
+                                    Age must be between 18 and 70 years.
+                                  </p>
+                                )}
+                              </>
                             );
                           })()}
                         </div>
@@ -2507,7 +2740,7 @@ const setFilters = (newFilters: {
                         <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Employment & Financial Profile</span>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                         <div className="flex flex-col">
                           <div className="h-5 flex items-center">
                             <Label className="text-xs font-bold text-slate-700 leading-none">
@@ -2518,13 +2751,9 @@ const setFilters = (newFilters: {
                             required
                             value={createForm.employment_type || ""}
                             onChange={(e) => {
-                              const empType = e.target.value;
-                              const constOpts = getConstitutionsForOccupation(empType);
-                              const newConst = constOpts.length === 1 ? constOpts[0].key : (constOpts.some(c => c.key === createForm.constitution) ? createForm.constitution : "");
                               setCreateForm((prev: any) => ({
                                 ...prev,
-                                employment_type: empType,
-                                constitution: newConst,
+                                employment_type: e.target.value,
                               }));
                             }}
                             className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
@@ -2532,28 +2761,6 @@ const setFilters = (newFilters: {
                             <option value="">-- Choose Occupation Type --</option>
                             {employmentTypes.map((item: any) => (
                               <option key={item.meta_key || item.id} value={item.meta_key || item.meta_value}>{item.meta_value}</option>
-                            ))}
-                          </Select>
-                        </div>
-
-                        <div className="flex flex-col">
-                          <div className="h-5 flex items-center">
-                            <Label className="text-xs font-bold text-slate-700 leading-none">
-                              Constitution Type <span className="text-rose-500 font-bold">*</span>
-                            </Label>
-                          </div>
-                          <Select
-                            required
-                            disabled={!createForm.employment_type}
-                            value={createForm.constitution || ""}
-                            onChange={(e) => setCreateForm({ ...createForm, constitution: e.target.value })}
-                            className="mt-1.5 text-xs sm:text-sm h-9 bg-white disabled:opacity-50"
-                          >
-                            <option value="">
-                              {!createForm.employment_type ? "-- Choose Occupation Type First --" : "-- Choose Constitution Type --"}
-                            </option>
-                            {getConstitutionsForOccupation(createForm.employment_type).map((item) => (
-                              <option key={item.key} value={item.key}>{item.label}</option>
                             ))}
                           </Select>
                         </div>
@@ -2601,7 +2808,7 @@ const setFilters = (newFilters: {
                         <div className="flex flex-col">
                           <div className="h-5 flex items-center">
                             <Label className="text-xs font-bold text-slate-700 leading-none">
-                              Gross Monthly Income (₹) <span className="text-rose-500 font-bold">*</span>
+                              Average Gross Monthly Income (₹) <span className="text-rose-500 font-bold">*</span>
                             </Label>
                           </div>
                           <Input
@@ -2609,15 +2816,20 @@ const setFilters = (newFilters: {
                             required
                             min={0}
                             placeholder="50000"
-                            value={createForm.avg_gross_monthly_income || ""}
-                            onChange={(e) => setCreateForm({ ...createForm, avg_gross_monthly_income: Number(e.target.value) })}
+                            value={createForm.avg_gross_monthly_income ?? ""}
+                            onChange={(e) =>
+                              setCreateForm({
+                                ...createForm,
+                                avg_gross_monthly_income: e.target.value === "" ? undefined : Number(e.target.value),
+                              })
+                            }
                             className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
                         <div className="flex flex-col">
                           <div className="h-5 flex items-center">
                             <Label className="text-xs font-bold text-slate-700 leading-none">
-                              Net Monthly Income (₹) <span className="text-rose-500 font-bold">*</span>
+                              Average Net Monthly Income (₹) <span className="text-rose-500 font-bold">*</span>
                             </Label>
                           </div>
                           <Input
@@ -2625,8 +2837,13 @@ const setFilters = (newFilters: {
                             required
                             min={0}
                             placeholder="42000"
-                            value={createForm.avg_net_monthly_income || ""}
-                            onChange={(e) => setCreateForm({ ...createForm, avg_net_monthly_income: Number(e.target.value) })}
+                            value={createForm.avg_net_monthly_income ?? ""}
+                            onChange={(e) =>
+                              setCreateForm({
+                                ...createForm,
+                                avg_net_monthly_income: e.target.value === "" ? undefined : Number(e.target.value),
+                              })
+                            }
                             className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
                           />
                         </div>
@@ -2650,13 +2867,207 @@ const setFilters = (newFilters: {
                           />
                         </div>
                       </div>
-                      {createForm.avg_gross_monthly_income && createForm.avg_net_monthly_income && Number(createForm.avg_gross_monthly_income) <= Number(createForm.avg_net_monthly_income) && (
+                      {createForm.avg_gross_monthly_income !== undefined &&
+                        createForm.avg_net_monthly_income !== undefined &&
+                        Number(createForm.avg_gross_monthly_income) <= Number(createForm.avg_net_monthly_income) && (
                         <p className="text-xs text-rose-600 font-semibold mt-1">
                           ⚠️ Gross Income should be greater than Net Income.
                         </p>
                       )}
                     </div>
                   </div>
+                ) : (
+                  <div className="space-y-5">
+                    {/* Entity Demographics */}
+                    <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
+                      <div className="flex items-center justify-between border-b border-slate-200/60 pb-2.5">
+                        <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Entity Information</span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                        <div className="flex flex-col">
+                          <div className="h-5 flex items-center">
+                            <Label className="text-xs font-bold text-slate-700 leading-none">
+                              Entity Name <span className="text-rose-500 font-bold">*</span>
+                            </Label>
+                          </div>
+                          <Input
+                            type="text"
+                            required
+                            placeholder="Registered legal name of entity"
+                            value={createForm.entity_name || ""}
+                            onChange={(e) => {
+                              setCreateForm({ ...createForm, entity_name: e.target.value });
+                              setPanVerified(false);
+                              setPanMeta(null);
+                              setPanMessage(null);
+                            }}
+                            className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
+                          />
+                        </div>
+
+                        <div className="flex flex-col">
+                          <div className="h-5 flex items-center">
+                            <Label className="text-xs font-bold text-slate-700 leading-none">
+                              Date of Incorporation (DOI) <span className="text-rose-500 font-bold">*</span>
+                            </Label>
+                          </div>
+                          <DatePicker
+                            required
+                            value={createForm.doi || ""}
+                            max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
+                            onChange={(e) => {
+                              setCreateForm({ ...createForm, doi: e.target.value });
+                              setPanVerified(false);
+                              setPanMeta(null);
+                              setPanMessage(null);
+                            }}
+                            className="mt-1.5"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col">
+                        <div className="h-5 flex items-center">
+                          <Label className="text-xs font-bold text-slate-700 leading-none">
+                            Name of Proprietor / Partner / Director <span className="text-rose-500 font-bold">*</span>
+                          </Label>
+                        </div>
+                        <Input
+                          type="text"
+                          required
+                          placeholder="Full name of key promoter / authorized signatory"
+                          value={createForm.proprietor_partner_director_name || ""}
+                          onChange={(e) => setCreateForm({ ...createForm, proprietor_partner_director_name: e.target.value })}
+                          className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
+                        />
+                      </div>
+
+                      <div className="flex flex-col">
+                        <div className="h-5 flex items-center">
+                          <Label className="text-xs font-bold text-slate-700 leading-none">
+                            Business Address <span className="text-rose-500 font-bold">*</span>
+                          </Label>
+                        </div>
+                        <Textarea
+                          rows={2}
+                          required
+                          placeholder="Complete registered office / business address..."
+                          value={createForm.business_address || ""}
+                          onChange={(e) => setCreateForm({ ...createForm, business_address: e.target.value })}
+                          className="mt-1.5 text-xs sm:text-sm bg-white"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Entity Financials */}
+                    <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
+                      <div className="flex items-center justify-between border-b border-slate-200/60 pb-2.5">
+                        <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Financial & Turnover Details</span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                        <div className="flex flex-col">
+                          <div className="h-5 flex items-center">
+                            <Label className="text-xs font-bold text-slate-700 leading-none">
+                              Annual Gross Sales Turnover - Last F.Y. (₹) <span className="text-rose-500 font-bold">*</span>
+                            </Label>
+                          </div>
+                          <Input
+                            type="number"
+                            required
+                            min={0}
+                            placeholder="25000000"
+                            value={createForm.annual_gross_turnover_last_fy ?? ""}
+                            onChange={(e) =>
+                              setCreateForm({
+                                ...createForm,
+                                annual_gross_turnover_last_fy: e.target.value === "" ? undefined : Number(e.target.value),
+                              })
+                            }
+                            className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
+                          />
+                        </div>
+
+                        <div className="flex flex-col">
+                          <div className="h-5 flex items-center">
+                            <Label className="text-xs font-bold text-slate-700 leading-none">
+                              Existing Monthly Repayment Obligation (₹) <span className="text-rose-500 font-bold">*</span>
+                            </Label>
+                          </div>
+                          <Input
+                            type="number"
+                            required
+                            min={0}
+                            placeholder="0"
+                            value={createForm.existing_monthly_repayment_obligation ?? ""}
+                            onChange={(e) =>
+                              setCreateForm({
+                                ...createForm,
+                                existing_monthly_repayment_obligation: e.target.value === "" ? undefined : Number(e.target.value),
+                              })
+                            }
+                            className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                        <div className="flex flex-col">
+                          <div className="h-5 flex items-center">
+                            <Label className="text-xs font-bold text-slate-700 leading-none">
+                              Avg Annual Gross Total Income (₹) <span className="text-rose-500 font-bold">*</span>
+                            </Label>
+                          </div>
+                          <Input
+                            type="number"
+                            required
+                            min={0}
+                            placeholder="12000000"
+                            value={createForm.avg_annual_gross_income ?? ""}
+                            onChange={(e) =>
+                              setCreateForm({
+                                ...createForm,
+                                avg_annual_gross_income: e.target.value === "" ? undefined : Number(e.target.value),
+                              })
+                            }
+                            className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
+                          />
+                        </div>
+
+                        <div className="flex flex-col">
+                          <div className="h-5 flex items-center">
+                            <Label className="text-xs font-bold text-slate-700 leading-none">
+                              Avg Annual Net Total Income (₹) <span className="text-rose-500 font-bold">*</span>
+                            </Label>
+                          </div>
+                          <Input
+                            type="number"
+                            required
+                            min={0}
+                            placeholder="9000000"
+                            value={createForm.avg_annual_net_income ?? ""}
+                            onChange={(e) =>
+                              setCreateForm({
+                                ...createForm,
+                                avg_annual_net_income: e.target.value === "" ? undefined : Number(e.target.value),
+                              })
+                            }
+                            className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
+                          />
+                        </div>
+                      </div>
+
+                      {createForm.avg_annual_gross_income !== undefined &&
+                        createForm.avg_annual_net_income !== undefined &&
+                        Number(createForm.avg_annual_gross_income) <= Number(createForm.avg_annual_net_income) && (
+                        <p className="text-xs text-rose-600 font-semibold mt-1">
+                          ⚠️ Annual Gross Income should be greater than Annual Net Income.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* 3. Identity & Contact Verification */}
@@ -2686,7 +3097,10 @@ const setFilters = (newFilters: {
                     )}
                   </div>
                   <p className="text-[11px] text-slate-600">
-                    Uses Applicant Name and Date of Birth entered above. Only NSDL PAN status <span className="font-bold">E</span> is accepted.
+                    {isIndividualConstitution(createForm.constitution)
+                      ? "Uses Applicant Name and Date of Birth entered above."
+                      : "Uses Entity Name and Date of Incorporation entered above."}{" "}
+                    Only NSDL PAN status <span className="font-bold">E</span> is accepted.
                   </p>
                   <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
                     <div className="flex-1 flex flex-col">
@@ -2801,11 +3215,12 @@ const setFilters = (newFilters: {
                     <div className="flex flex-col">
                       <div className="h-5 flex items-center">
                         <Label className="text-xs font-bold text-slate-700 leading-none">
-                          Email Address
+                          Email Address <span className="text-rose-500 font-bold">*</span>
                         </Label>
                       </div>
                       <Input
                         type="email"
+                        required
                         placeholder="applicant@domain.com"
                         value={createForm.email || ""}
                         onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
@@ -2847,7 +3262,7 @@ const setFilters = (newFilters: {
                       <option value="">-- Choose Loan Product --</option>
                       {products
                         .filter((p) => {
-                          if (createForm.constitution !== "Individual") {
+                          if (!isIndividualConstitution(createForm.constitution)) {
                             const nameLower = (p.name || p.product_name || "").toLowerCase();
                             if (nameLower.includes("home loan") || nameLower.includes("education loan")) {
                               return false;
@@ -2864,17 +3279,21 @@ const setFilters = (newFilters: {
                   <div className="flex flex-col">
                     <div className="h-5 flex items-center">
                       <Label className="text-xs font-bold text-slate-700 leading-none">
-                        Loan Type <span className="text-rose-500 font-bold">*</span>
+                        Loan Type {loanTypes.length > 0 && <span className="text-rose-500 font-bold">*</span>}
                       </Label>
                     </div>
                     <Select
-                      required
-                      disabled={!createForm.loan_product_id}
+                      required={loanTypes.length > 0}
+                      disabled={!createForm.loan_product_id || loanTypes.length === 0}
                       value={createForm.loan_type_id !== undefined && createForm.loan_type_id !== null ? String(createForm.loan_type_id) : ""}
                       onChange={(e) => setCreateForm({ ...createForm, loan_type_id: e.target.value ? Number(e.target.value) : undefined })}
                       className="mt-1.5 text-xs sm:text-sm h-9 bg-white disabled:opacity-50"
                     >
-                      <option value="">-- Choose Loan Type --</option>
+                      <option value="">
+                        {createForm.loan_product_id && loanTypes.length === 0
+                          ? "-- No Loan Type Applicable --"
+                          : "-- Choose Loan Type --"}
+                      </option>
                       {loanTypes.map((t) => (
                         <option key={t.id} value={t.id}>{t.name || t.type_name}</option>
                       ))}
@@ -2925,6 +3344,11 @@ const setFilters = (newFilters: {
                       onChange={(e) => setCreateForm({ ...createForm, loan_amount_required: Number(e.target.value) })}
                       className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
                     />
+                    {Number(createForm.loan_amount_required) > 0 && (
+                      <p className="text-[11px] text-blue-700 font-mono mt-1 font-semibold">
+                        Amount: {formatCurrency(Number(createForm.loan_amount_required))}
+                      </p>
+                    )}
                     {Number(createForm.loan_amount_required) > 30000000 && (
                       <p className="text-xs text-rose-600 font-semibold mt-1">
                         ⚠️ The loan amount should not exceed ₹3 Crore (₹3,00,00,000).
@@ -2964,7 +3388,9 @@ const setFilters = (newFilters: {
                     <div>
                       <p className="text-[11px] text-slate-500">Applicant</p>
                       <p className="font-semibold text-slate-800 truncate">
-                        {`${createForm.title || "Mr."} ${createForm.first_name || ""} ${createForm.last_name || ""}`.trim() || createForm.entity_name || "--"}
+                        {isIndividualConstitution(createForm.constitution)
+                          ? `${createForm.title || ""} ${createForm.first_name || ""} ${createForm.last_name || ""}`.trim() || "--"
+                          : createForm.entity_name || "--"}
                       </p>
                     </div>
                     <div>
@@ -3153,11 +3579,11 @@ const setFilters = (newFilters: {
                     <LeadDetailItem label="Nature of Business Activities" value={selectedLead.occupation_type} />
                   )}
                   <LeadDetailItem
-                    label="Gross Monthly Income"
+                    label="Average Gross Monthly Income"
                     value={<span className="font-mono font-bold text-emerald-600">{formatCurrency(Number(selectedLead.avg_gross_monthly_income || 0))}</span>}
                   />
                   <LeadDetailItem
-                    label="Net Monthly Income"
+                    label="Average Net Monthly Income"
                     value={<span className="font-mono font-bold text-emerald-600">{formatCurrency(Number(selectedLead.avg_net_monthly_income || 0))}</span>}
                   />
                   <LeadDetailItem
@@ -4282,7 +4708,7 @@ const setFilters = (newFilters: {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Gross Monthly Income (₹)
+                    Average Gross Monthly Income (₹)
                   </label>
                   <input
                     type="number"
@@ -4293,7 +4719,7 @@ const setFilters = (newFilters: {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Net Monthly Income (₹)
+                    Average Net Monthly Income (₹)
                   </label>
                   <input
                     type="number"

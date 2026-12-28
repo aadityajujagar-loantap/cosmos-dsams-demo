@@ -21,9 +21,19 @@ import {
   HelpCircle
 } from 'lucide-react';
 import { fetchPublicTokenInfo, submitCustomerLeadPublic, sendLeadOtp, verifyLeadOtp, LeadData } from '@/apis/lead';
-import { fetchLoanProducts, fetchLoanTypesByProduct, getMasterValues, verifyPanAdvance, fetchBranchesDropdown } from '@/apis/admin';
+import { adminApi, fetchLoanProducts, fetchLoanTypesByProduct, getMasterValues, verifyPanAdvance, fetchBranchesDropdown } from '@/apis/admin';
 import { getLoanPurposeOptionsFromApi } from '@/lib/loan-purpose';
-import { formatCurrency, parseDobToIso, calculateAgeFromDob, cn } from '@/lib/utils';
+import {
+  formatCurrency,
+  parseDobToIso,
+  calculateAgeFromDob,
+  cn,
+  LEAD_CONSTITUTIONS,
+  isIndividualConstitution,
+  buildStateDropdownOptions,
+  buildCityDropdownOptions,
+  resolveLocationFromBranch,
+} from '@/lib/utils';
 import { withBasePath } from '@/lib/base-path';
 import {
   Button,
@@ -65,6 +75,8 @@ export default function CustomerSelfFillPage() {
   const [products, setProducts] = useState<any[]>([]);
   const [loanTypes, setLoanTypes] = useState<any[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
+  const [states, setStates] = useState<any[]>([]);
+  const [districts, setDistricts] = useState<any[]>([]);
   const [titles, setTitles] = useState<any[]>([]);
   const [genders, setGenders] = useState<any[]>([]);
   const [employmentTypes, setEmploymentTypes] = useState<any[]>([]);
@@ -74,12 +86,13 @@ export default function CustomerSelfFillPage() {
   const [lockedProductId, setLockedProductId] = useState<number | null>(null);
 
   // Form State
-  const [constitution, setConstitution] = useState<'Individual' | 'Non-Individual'>('Individual');
+  const [constitution, setConstitution] = useState<string>('Individual');
+  const isIndividual = isIndividualConstitution(constitution);
   const [formData, setFormData] = useState<Partial<LeadData>>({
     constitution: 'Individual',
-    pincode: '400001',
-    city: 'Mumbai',
-    state: 'Maharashtra',
+    pincode: '',
+    city: '',
+    state: '',
     Branch_id: '',
     pan_no: '',
     title: 'MR',
@@ -118,10 +131,12 @@ export default function CustomerSelfFillPage() {
     const init = async () => {
       try {
         setLoading(true);
-        const [tokenRes, prodRes, branchRes, titleRes, genderRes, empRes, occRes, purpRes, constRes] = await Promise.all([
+        const [tokenRes, prodRes, branchRes, stateRes, distRes, titleRes, genderRes, empRes, occRes, purpRes, constRes] = await Promise.all([
           fetchPublicTokenInfo(token),
           fetchLoanProducts(),
           fetchBranchesDropdown(),
+          adminApi.getStatesDropdown().catch(() => ({ data: [] })),
+          adminApi.getDistrictsDropdown('').catch(() => ({ data: [] })),
           getMasterValues({ group: 'title' }),
           getMasterValues({ group: 'gender' }),
           getMasterValues({ group: 'employment_type' }),
@@ -157,6 +172,12 @@ export default function CustomerSelfFillPage() {
 
         const branchItems = branchRes?.data || branchRes || [];
         setBranches(Array.isArray(branchItems) ? branchItems : []);
+
+        const stateItems = stateRes?.data || stateRes || [];
+        setStates(Array.isArray(stateItems) ? stateItems : []);
+
+        const distItems = distRes?.data || distRes || [];
+        setDistricts(Array.isArray(distItems) ? distItems : []);
 
         setTitles(Array.isArray(titleRes?.data || titleRes) ? (titleRes?.data || titleRes) : []);
         setGenders(Array.isArray(genderRes?.data || genderRes) ? (genderRes?.data || genderRes) : []);
@@ -282,9 +303,12 @@ export default function CustomerSelfFillPage() {
         ].filter(Boolean);
         const fullAddress = addrParts.join(', ') || detailsData.address || '';
 
-        const cityName = detailsData.city || 'Mumbai';
-        const stateName = detailsData.state || 'Maharashtra';
-        const pinCodeVal = detailsData.pinCode || detailsData.pincode || '400001';
+        const rawPin = String(detailsData.pinCode || detailsData.pincode || '').replace(/\D/g, '').slice(0, 6);
+        const rawCity = String(detailsData.city || '').trim();
+        const rawState = String(detailsData.state || '').trim();
+        const panLoc = rawState || rawCity
+          ? resolveLocationFromBranch({ city: rawCity, state: rawState }, states, districts)
+          : null;
 
         const panMobileRaw = String(
           detailsData.phoneNumber ||
@@ -313,9 +337,9 @@ export default function CustomerSelfFillPage() {
           gender: genderVal || prev.gender,
           address: fullAddress || prev.address,
           business_address: fullAddress || prev.business_address,
-          city: cityName,
-          state: stateName,
-          pincode: pinCodeVal,
+          city: panLoc?.city || prev.city,
+          state: panLoc?.state || prev.state,
+          pincode: rawPin.length === 6 ? rawPin : prev.pincode,
           mobile: panMobile || prev.mobile,
         }));
       } else {
@@ -385,12 +409,29 @@ export default function CustomerSelfFillPage() {
     e.preventDefault();
     setError(null);
 
-    if (!formData.loan_product_id || !formData.loan_type_id) {
+    if (!formData.Branch_id) {
+      setError('Please select a preferred branch location.');
+      return;
+    }
+    if (!formData.state?.trim() || !formData.city?.trim()) {
+      setError('Please select State and City.');
+      return;
+    }
+    if (!/^\d{6}$/.test((formData.pincode || '').trim())) {
+      setError('Please enter a valid 6-digit Pincode.');
+      return;
+    }
+    if (!formData.loan_product_id || (loanTypes.length > 0 && !formData.loan_type_id)) {
       setError('Please select Loan Product and Loan Type.');
       return;
     }
     if (!formData.mobile || formData.mobile.length !== 10) {
       setError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    const emailTrimmed = (formData.email || '').trim();
+    if (!emailTrimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrimmed)) {
+      setError('Please enter a valid email address.');
       return;
     }
     if (!formData.pan_no || formData.pan_no.length !== 10) {
@@ -401,7 +442,7 @@ export default function CustomerSelfFillPage() {
       setError('Please verify PAN before submitting the application.');
       return;
     }
-    if (constitution === 'Individual') {
+    if (isIndividual) {
       const gross = Number(formData.avg_gross_monthly_income || 0);
       const net = Number(formData.avg_net_monthly_income || 0);
       if (formData.avg_gross_monthly_income && formData.avg_net_monthly_income && gross <= net) {
@@ -421,7 +462,7 @@ export default function CustomerSelfFillPage() {
       }
     }
 
-    if (formData.email && formData.email.length > 191) {
+    if (emailTrimmed.length > 191) {
       setError('Email address cannot exceed 191 characters.');
       return;
     }
@@ -449,8 +490,10 @@ export default function CustomerSelfFillPage() {
       const payload: LeadData = {
         ...formData,
         constitution,
+        email: emailTrimmed,
+        pincode: (formData.pincode || '').trim(),
         loan_product_id: Number(formData.loan_product_id),
-        loan_type_id: Number(formData.loan_type_id),
+        loan_type_id: formData.loan_type_id ? Number(formData.loan_type_id) : undefined,
         loan_amount_required: Number(formData.loan_amount_required),
         loan_period_months: Number(formData.loan_period_months),
         mobile: formData.mobile!,
@@ -622,60 +665,126 @@ export default function CustomerSelfFillPage() {
                   </span>
                 </div>
 
-                <div className="flex flex-col">
-                  <Label htmlFor="branch_select" className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                    Select Preferred Branch *
-                  </Label>
-                  <Select
-                    id="branch_select"
-                    required
-                    value={formData.Branch_id || ''}
-                    onChange={(e) => {
-                      const bCode = e.target.value;
-                      const selBranch = branches.find((b) => (b.branch_code || b.id) == bCode);
-                      setFormData((prev: any) => ({
-                        ...prev,
-                        Branch_id: bCode,
-                        city: selBranch?.city || prev.city || '',
-                        state: selBranch?.state || prev.state || '',
-                      }));
-                    }}
-                    placeholder="-- Select Preferred Cosmos Branch --"
-                  >
-                    <option value="">-- Select Preferred Cosmos Branch --</option>
-                    {branches.map((b) => (
-                      <option key={b.branch_code || b.id} value={b.branch_code || b.id}>
-                        {b.branch_name || b.name} ({b.branch_code || b.code})
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="flex flex-col">
-                    <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                      City *
+                    <Label htmlFor="branch_select" className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                      Select Preferred Branch *
                     </Label>
-                    <Input
-                      type="text"
+                    <Select
+                      id="branch_select"
+                      searchable
                       required
-                      placeholder="City"
-                      value={formData.city || ''}
-                      onChange={(e) => handleChange('city', e.target.value)}
-                      className="h-10 text-sm bg-slate-50"
-                    />
+                      value={formData.Branch_id || ''}
+                      onChange={(e) => {
+                        const bCode = e.target.value;
+                        const selBranch = branches.find((b) => (b.branch_code || b.id) == bCode);
+                        const resolvedLoc = resolveLocationFromBranch(selBranch, states, districts, {
+                          city: formData.city,
+                          state: formData.state,
+                        });
+                        setFormData((prev: any) => ({
+                          ...prev,
+                          Branch_id: bCode,
+                          city: resolvedLoc.city,
+                          state: resolvedLoc.state,
+                        }));
+                      }}
+                      placeholder="-- Select Preferred Cosmos Branch --"
+                    >
+                      <option value="">-- Select Preferred Cosmos Branch --</option>
+                      {branches.map((b) => (
+                        <option key={b.branch_code || b.id} value={b.branch_code || b.id}>
+                          {b.branch_name || b.name} ({b.branch_code || b.code})
+                        </option>
+                      ))}
+                    </Select>
                   </div>
+
+                  <div className="flex flex-col">
+                    <Label htmlFor="constitution_select" className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                      Constitution *
+                    </Label>
+                    <Select
+                      id="constitution_select"
+                      required
+                      value={constitution}
+                      onChange={(e) => {
+                        const nextConst = e.target.value;
+                        const nextInd = isIndividualConstitution(nextConst);
+                        setConstitution(nextConst);
+                        const selectedProd = products.find((p) => Number(p.id) === Number(formData.loan_product_id));
+                        const prodName = (selectedProd?.name || selectedProd?.product_name || '').toLowerCase();
+                        const clearProduct = !nextInd && !lockedProductId && (prodName.includes('home loan') || prodName.includes('education loan'));
+                        if (clearProduct) setLoanTypes([]);
+                        setFormData((prev) => ({
+                          ...prev,
+                          constitution: nextConst,
+                          ...(clearProduct ? { loan_product_id: undefined, loan_type_id: undefined, loan_purpose: '' } : {}),
+                        }));
+                        setPanVerified(false);
+                        setPanMessage(null);
+                      }}
+                    >
+                      {LEAD_CONSTITUTIONS.map((c) => (
+                        <option key={c.key} value={c.key}>{c.label}</option>
+                      ))}
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="flex flex-col">
                     <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
                       State *
                     </Label>
+                    <Select
+                      searchable
+                      required
+                      value={formData.state || ''}
+                      onChange={(e) => {
+                        const nextState = e.target.value;
+                        const nextCities = buildCityDropdownOptions(nextState, states, districts, branches, '');
+                        const keepCity = nextCities.find(
+                          (c) => c.toLowerCase() === (formData.city || '').trim().toLowerCase()
+                        ) || '';
+                        setFormData((prev) => ({ ...prev, state: nextState, city: keepCity }));
+                      }}
+                    >
+                      <option value="">-- Select State --</option>
+                      {buildStateDropdownOptions(states, branches, formData.state).map((st) => (
+                        <option key={st} value={st}>{st}</option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="flex flex-col">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                      City *
+                    </Label>
+                    <Select
+                      searchable
+                      required
+                      value={formData.city || ''}
+                      onChange={(e) => handleChange('city', e.target.value)}
+                    >
+                      <option value="">-- Select City --</option>
+                      {buildCityDropdownOptions(formData.state, states, districts, branches, formData.city).map((ct) => (
+                        <option key={ct} value={ct}>{ct}</option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="flex flex-col">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                      Pincode *
+                    </Label>
                     <Input
                       type="text"
                       required
-                      placeholder="State"
-                      value={formData.state || ''}
-                      onChange={(e) => handleChange('state', e.target.value)}
-                      className="h-10 text-sm bg-slate-50"
+                      inputMode="numeric"
+                      maxLength={6}
+                      placeholder="400001"
+                      value={formData.pincode || ''}
+                      onChange={(e) => handleChange('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      className="h-10 text-sm font-mono bg-white"
                     />
                   </div>
                 </div>
@@ -705,7 +814,7 @@ export default function CustomerSelfFillPage() {
 
                 <div className="space-y-3">
                   <Label className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {constitution === 'Individual' ? 'Individual PAN Number *' : 'Entity PAN Number *'}
+                    {isIndividual ? 'Individual PAN Number *' : 'Entity PAN Number *'}
                   </Label>
                   <div className="flex flex-col sm:flex-row gap-3">
                     <Input
@@ -810,7 +919,7 @@ export default function CustomerSelfFillPage() {
               </div>
 
               {/* SECTION 4: Applicant Details (Individual vs Non-Individual) */}
-              {constitution === 'Individual' ? (
+              {isIndividual ? (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-5 space-y-4">
                   <div className="flex items-center justify-between border-b border-slate-200/80 pb-3">
                     <div className="flex items-center gap-2.5">
@@ -1020,7 +1129,7 @@ export default function CustomerSelfFillPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="flex flex-col">
                       <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                        Avg Gross Monthly Income (₹) *
+                        Average Gross Monthly Income (₹) *
                       </Label>
                       <Input
                         type="number"
@@ -1033,7 +1142,7 @@ export default function CustomerSelfFillPage() {
                     </div>
                     <div className="flex flex-col">
                       <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                        Avg Net Monthly Income (₹) *
+                        Average Net Monthly Income (₹) *
                       </Label>
                       <Input
                         type="number"
@@ -1234,7 +1343,7 @@ export default function CustomerSelfFillPage() {
                       <option value="">-- Select Loan Product --</option>
                       {products
                         .filter((p) => {
-                          if (constitution !== 'Individual') {
+                          if (!isIndividual) {
                             const nameLower = (p.name || p.product_name || '').toLowerCase();
                             if (nameLower.includes('home loan') || nameLower.includes('education loan')) {
                               return false;
@@ -1252,16 +1361,20 @@ export default function CustomerSelfFillPage() {
 
                   <div className="flex flex-col">
                     <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                      Loan Type *
+                      Loan Type {loanTypes.length > 0 ? '*' : ''}
                     </Label>
                     <Select
-                      required
-                      disabled={!formData.loan_product_id}
+                      required={loanTypes.length > 0}
+                      disabled={!formData.loan_product_id || loanTypes.length === 0}
                       value={formData.loan_type_id ? String(formData.loan_type_id) : ''}
-                      onChange={(e) => handleChange('loan_type_id', Number(e.target.value))}
+                      onChange={(e) => handleChange('loan_type_id', e.target.value ? Number(e.target.value) : undefined)}
                       placeholder="-- Select Loan Type --"
                     >
-                      <option value="">-- Select Loan Type --</option>
+                      <option value="">
+                        {formData.loan_product_id && loanTypes.length === 0
+                          ? '-- No Loan Type Applicable --'
+                          : '-- Select Loan Type --'}
+                      </option>
                       {loanTypes.map((t) => (
                         <option key={t.id} value={String(t.id)}>
                           {t.name || t.type_name}
