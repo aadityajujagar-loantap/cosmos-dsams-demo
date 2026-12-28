@@ -11117,7 +11117,7 @@ export function DsaProfilePage({ id }: { id: string }) {
                               </span>
                             </div>
                             <p className="text-xs text-slate-500">
-                              Select one or multiple supporting files (.pdf, .jpg, .jpeg, .png · Max 10MB each). All uploaded documents remain visible to reviewers from L2 through L7.
+                              Select one or multiple supporting files (.pdf, .jpg, .jpeg, .png · Max 10MB each).
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
