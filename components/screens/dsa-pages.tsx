@@ -578,6 +578,20 @@ export function formatDocumentType(type?: string, doc?: any): string {
   if (isApplicationFormDocument(actualType)) return "Application Form";
   if (isDdReviewReportDocument(actualType)) return "Due Diligence Review Report";
 
+  const actualTypeLower = String(actualType).toLowerCase().trim();
+  if (
+    actualTypeLower === "other_document" ||
+    actualTypeLower === "other_documents"
+  ) {
+    const titleMatch = doc?.remarks
+      ? String(doc.remarks).match(/document title:\s*([^|]+)/i)
+      : null;
+    if (titleMatch?.[1]?.trim()) {
+      return titleMatch[1].trim();
+    }
+    return "Other Document";
+  }
+
   let fy = "";
   if (doc?.financial_year) {
     fy = String(doc.financial_year).trim();
@@ -655,6 +669,20 @@ export type DocumentSubTab = "kyc" | "exp" | "other";
 
 export function getDocumentCategory(docOrType?: any): DocumentSubTab {
   if (!docOrType) return "other";
+
+  if (typeof docOrType === "object") {
+    const rawType = String(docOrType.document_type || docOrType.type || "")
+      .toLowerCase()
+      .replace(/[\s_-]+/g, "_");
+    if (
+      rawType === "other_document" ||
+      rawType === "other_documents" ||
+      rawType === "other_docs" ||
+      rawType === "other"
+    ) {
+      return "other";
+    }
+  }
 
   let text = "";
   if (typeof docOrType === "string") {
@@ -3743,11 +3771,17 @@ export function DsaProfilePage({ id }: { id: string }) {
       normUserRole === "BRANCHUSER" ||
       normUserRole === "MAKER" ||
       normUserRole === "BRANCHMAKER" ||
+      normUserRole === "DSAMAKER" ||
+      normUserRole === "SUBREGIONMAKER" ||
+      normUserRole === "LEVEL1MAKER" ||
       normUserRole === "STAFF" ||
       normUserRole === "ASSISTANTMANAGER" ||
       rawAuthRolesNorm.includes("MAKER") ||
       rawAuthRolesNorm.includes("BRANCHMAKER") ||
       rawAuthRolesNorm.includes("BRANCHUSER") ||
+      rawAuthRolesNorm.includes("DSAMAKER") ||
+      rawAuthRolesNorm.includes("SUBREGIONMAKER") ||
+      rawAuthRolesNorm.includes("LEVEL1MAKER") ||
       effectiveTicket.startsWith("mkr") ||
       effectiveEmail.includes("maker")),
   );
@@ -4982,6 +5016,11 @@ export function DsaProfilePage({ id }: { id: string }) {
   const [reuploadingDocType, setReuploadingDocType] = useState<string | null>(
     null,
   );
+  const [otherDocTitle, setOtherDocTitle] = useState<string>("");
+  const [isUploadingOtherDocs, setIsUploadingOtherDocs] =
+    useState<boolean>(false);
+  const [otherDocsUploadProgress, setOtherDocsUploadProgress] =
+    useState<string>("");
   const [loadingPreviewDocId, setLoadingPreviewDocId] = useState<any>(null);
   const [loadingDdReportModal, setLoadingDdReportModal] = useState<boolean>(false);
 
@@ -5542,7 +5581,8 @@ const resolveStageStatus = (
       }
     }
     const docType = doc.document_type || doc.type;
-    setReuploadingDocType(docType);
+    const reuploadKey = String(doc.id ?? docType);
+    setReuploadingDocType(reuploadKey);
     try {
       if (isVisitReportDocument(doc)) {
         await adminApi.uploadDsaVisitReport(
@@ -5556,12 +5596,22 @@ const resolveStageStatus = (
         if (!fy && isItr) {
           fy = docType === "itr_year_1" ? availableFinancialYears[0] : docType === "itr_year_2" ? availableFinancialYears[1] : availableFinancialYears[0];
         }
+        const existingTitleMatch = doc.remarks
+          ? String(doc.remarks).match(/document title:\s*([^|]+)/i)
+          : null;
+        const preservedTitle = existingTitleMatch?.[1]?.trim();
         await uploadDsaDocument(dsa.id, {
           file,
           document_type: docType,
           owner_name: dsa.name,
           financial_year: fy,
-          remarks: fy ? `Financial Year: ${fy} | Re-uploaded by Maker (${currentUser?.name || "Maker"})` : `Re-uploaded by Maker (${currentUser?.name || "Maker"})`,
+          replace_document_id:
+            typeof doc.id === "number" && doc.id < 100000 ? doc.id : undefined,
+          remarks: fy
+            ? `Financial Year: ${fy} | Re-uploaded by Maker (${currentUser?.name || "Maker"})`
+            : preservedTitle
+              ? `Document Title: ${preservedTitle} | Re-uploaded by Maker (${currentUser?.name || "Maker"})`
+              : `Re-uploaded by Maker (${currentUser?.name || "Maker"})`,
         });
       }
 
@@ -5598,7 +5648,7 @@ const resolveStageStatus = (
 
       toast({
         title: "Document Re-uploaded",
-        description: `${formatDocumentType(docType)} replaced successfully. Status is reset to Pending for Checker review.`,
+        description: `${formatDocumentType(docType, doc)} replaced successfully. Status is reset to Pending for Checker review.`,
         variant: "success",
       });
     } catch (err: any) {
@@ -5609,6 +5659,104 @@ const resolveStageStatus = (
       });
     } finally {
       setReuploadingDocType(null);
+    }
+  };
+
+  const handleMakerUploadOtherDocs = async (files: File[]) => {
+    if (!dsa?.id || files.length === 0) return;
+    const validFiles: File[] = [];
+    const skippedReasons: string[] = [];
+
+    for (const file of files) {
+      if (file.size > 10 * 1024 * 1024) {
+        skippedReasons.push(`${file.name} (exceeds 10MB)`);
+        continue;
+      }
+      if (!/\.(pdf|jpe?g|png)$/i.test(file.name)) {
+        skippedReasons.push(`${file.name} (unsupported format)`);
+        continue;
+      }
+      validFiles.push(file);
+    }
+
+    if (validFiles.length === 0) {
+      toast({
+        title: "No Valid Files Selected",
+        description:
+          skippedReasons.length > 0
+            ? `Skipped: ${skippedReasons.join(", ")}. Allowed: .pdf, .jpg, .jpeg, .png (Max 10MB).`
+            : "Please select valid PDF or image files (Max 10MB).",
+        variant: "warning",
+      });
+      return;
+    }
+
+    setIsUploadingOtherDocs(true);
+    const trimmedTitle = otherDocTitle.trim();
+    const actorName = currentUser?.name || "Maker";
+    const remarks = trimmedTitle
+      ? `Document Title: ${trimmedTitle} | Uploaded by Maker (${actorName})`
+      : `Uploaded by Maker (${actorName})`;
+
+    let uploadedCount = 0;
+    const failedFiles: string[] = [];
+
+    try {
+      for (let i = 0; i < validFiles.length; i++) {
+        const file = validFiles[i];
+        setOtherDocsUploadProgress(
+          validFiles.length > 1
+            ? `Uploading ${i + 1} of ${validFiles.length}...`
+            : "Uploading...",
+        );
+        try {
+          await adminApi.uploadDsaDocument(dsa.id, {
+            file,
+            document_type: "other_document",
+            owner_name: dsa.name,
+            remarks,
+          });
+          uploadedCount++;
+        } catch (err: any) {
+          failedFiles.push(`${file.name}: ${err?.message || "Upload failed"}`);
+        }
+      }
+
+      if (uploadedCount > 0) {
+        setOtherDocTitle("");
+        await fetchDsaDetail(dsa.id);
+        await fetchBackendDocuments(true);
+        adminApi
+          .getDsaDocumentChecklist(dsa.id)
+          .then((res: any) => setDocChecklist(res?.data ?? res))
+          .catch(() => {});
+      }
+
+      if (uploadedCount > 0 && failedFiles.length === 0 && skippedReasons.length === 0) {
+        toast({
+          title:
+            uploadedCount === 1
+              ? "Other Document Uploaded"
+              : `${uploadedCount} Other Documents Uploaded`,
+          description: `${uploadedCount} supporting document${uploadedCount === 1 ? "" : "s"} uploaded and visible across all approval levels.`,
+          variant: "success",
+        });
+      } else if (uploadedCount > 0) {
+        toast({
+          title: "Partial Upload Complete",
+          description: `${uploadedCount} uploaded.${skippedReasons.length ? ` Skipped: ${skippedReasons.join(", ")}.` : ""}${failedFiles.length ? ` Failed: ${failedFiles.join("; ")}` : ""}`,
+          variant: "warning",
+        });
+      } else {
+        toast({
+          title: "Upload Failed",
+          description: failedFiles.join("; ") || "Failed to upload documents.",
+          variant: "warning",
+        });
+      }
+    } finally {
+      setIsUploadingOtherDocs(false);
+      setOtherDocsUploadProgress("");
     }
   };
 
@@ -6139,11 +6287,55 @@ const resolveStageStatus = (
     })
     .reduce((acc: any[], doc: any) => {
       const isVisit = isVisitReportDocument(doc);
-      const existingIndex = acc.findIndex((d) =>
-        isVisit
-          ? isVisitReportDocument(d)
-          : d.document_type === doc.document_type,
-      );
+      const isAppForm = isApplicationFormDocument(doc);
+      const isDd = isDdReviewReportDocument(doc);
+      const isCibil = isCibilReportDocument(doc);
+      const isSingleSlot = isVisit || isAppForm || isDd || isCibil;
+      const isItr = String(doc.document_type || "")
+        .toLowerCase()
+        .startsWith("itr");
+      const isOther =
+        String(doc.document_type || "").toLowerCase() === "other_document";
+      const isMulti = isItr || isOther;
+
+      const existingIndex = acc.findIndex((d) => {
+        if (
+          typeof d.id === "number" &&
+          typeof doc.id === "number" &&
+          d.id === doc.id
+        ) {
+          return true;
+        }
+        if (isSingleSlot) {
+          if (isVisit) return isVisitReportDocument(d);
+          if (isAppForm) return isApplicationFormDocument(d);
+          if (isDd) return isDdReviewReportDocument(d);
+          if (isCibil) return isCibilReportDocument(d);
+        }
+        if (isOther) {
+          if (typeof d.id === "number" && typeof doc.id === "number") {
+            return d.id === doc.id;
+          }
+          return (
+            d.document_type === doc.document_type &&
+            d.file_name === doc.file_name
+          );
+        }
+        if (isMulti) {
+          return (
+            d.document_type === doc.document_type &&
+            d.file_name === doc.file_name &&
+            d.financial_year === doc.financial_year
+          );
+        }
+        if (d.document_type === doc.document_type) {
+          if (doc.owner_name && d.owner_name && doc.owner_name !== d.owner_name) {
+            return false;
+          }
+          return true;
+        }
+        return false;
+      });
       if (existingIndex >= 0) {
         acc[existingIndex] = doc;
       } else {
@@ -9896,6 +10088,74 @@ const resolveStageStatus = (
                       </div>
                     )}
 
+                    {/* Maker Other Documents Multi-Upload Section */}
+                    {docSubTab === "other" && canMakerReuploadDocs && (
+                      <div className="rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-white p-4 shadow-2xs">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <FileText className="h-4 w-4 text-blue-600" />
+                              <h4 className="text-sm font-bold text-slate-800">
+                                Upload Other Documents
+                              </h4>
+                              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+                                Multiple Allowed
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500">
+                              Select one or multiple supporting files (.pdf, .jpg, .jpeg, .png · Max 10MB each). All uploaded documents remain visible to reviewers from L2 through L7.
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <input
+                              type="text"
+                              value={otherDocTitle}
+                              onChange={(e) => setOtherDocTitle(e.target.value)}
+                              placeholder="Document title (optional)"
+                              disabled={isUploadingOtherDocs}
+                              maxLength={100}
+                              className="text-xs px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 w-48"
+                            />
+                            <input
+                              id={`maker-other-docs-input-${dsa.id}`}
+                              type="file"
+                              multiple
+                              accept=".pdf,.jpg,.jpeg,.png"
+                              className="sr-only"
+                              disabled={isUploadingOtherDocs}
+                              onChange={async (e) => {
+                                const files = e.currentTarget.files
+                                  ? Array.from(e.currentTarget.files)
+                                  : [];
+                                e.currentTarget.value = "";
+                                if (files.length > 0) {
+                                  await handleMakerUploadOtherDocs(files);
+                                }
+                              }}
+                            />
+                            <label
+                              htmlFor={`maker-other-docs-input-${dsa.id}`}
+                              className={cn(
+                                "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 cursor-pointer shadow-sm transition-colors",
+                                isUploadingOtherDocs && "opacity-60 pointer-events-none",
+                              )}
+                            >
+                              {isUploadingOtherDocs ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <UploadCloud className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                {isUploadingOtherDocs
+                                  ? otherDocsUploadProgress || "Uploading..."
+                                  : "+ Upload Other Document(s)"}
+                              </span>
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Uploaded Documents Grid */}
                     <div className="grid gap-4 lg:grid-cols-2">
                       {categoryUploadedDocs.map((doc) => {
@@ -9913,7 +10173,7 @@ const resolveStageStatus = (
                           effectiveStatus !== "Failed";
                         const docType = doc.document_type || doc.type;
                         const isCurrentlyReuploading =
-                          reuploadingDocType === docType;
+                          reuploadingDocType === String(doc.id ?? docType);
                         const docFy = doc.financial_year || (doc.remarks && /financial year:\s*([^|]+)/i.exec(doc.remarks)?.[1]?.trim());
 
                         return (
@@ -9958,7 +10218,7 @@ const resolveStageStatus = (
                                         onClick={async () => {
                                           if (
                                             !window.confirm(
-                                              `Delete "${formatDocumentType(doc.document_type)}"? This cannot be undone.`,
+                                              `Delete "${formatDocumentType(doc.document_type, doc)}"? This cannot be undone.`,
                                             )
                                           )
                                             return;
@@ -10108,7 +10368,7 @@ const resolveStageStatus = (
                                         });
                                         toast({
                                           title: "Document Verified",
-                                          description: `${formatDocumentType(doc.document_type)} has been verified successfully.`,
+                                          description: `${formatDocumentType(doc.document_type, doc)} has been verified successfully.`,
                                           variant: "success",
                                         });
                                       }}
@@ -12712,7 +12972,7 @@ const resolveStageStatus = (
         open={Boolean(previewDoc)}
         title={
           previewDoc
-            ? formatDocumentType(previewDoc.document_type)
+            ? formatDocumentType(previewDoc.document_type, previewDoc)
             : "Document Preview"
         }
         description={
@@ -12775,7 +13035,7 @@ const resolveStageStatus = (
               setPreviewDoc(null);
               toast({
                 title: "Document Checked",
-                description: `${formatDocumentType(targetDoc.document_type)} has been checked successfully.`,
+                description: `${formatDocumentType(targetDoc.document_type, targetDoc)} has been checked successfully.`,
                 variant: "success",
               });
             }}
@@ -12809,7 +13069,7 @@ const resolveStageStatus = (
               setPreviewDoc(null);
               toast({
                 title: "Document Rejected",
-                description: `${formatDocumentType(targetDoc.document_type)} has been marked as failed/rejected.`,
+                description: `${formatDocumentType(targetDoc.document_type, targetDoc)} has been marked as failed/rejected.`,
                 variant: "warning",
               });
             }}
