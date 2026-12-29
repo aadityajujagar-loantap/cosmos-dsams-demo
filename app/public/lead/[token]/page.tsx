@@ -586,6 +586,65 @@ export default function CustomerSelfFillPage() {
     );
   }
 
+  const renderLocationFields = () => (
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="flex flex-col">
+        <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+          State *
+        </Label>
+        <Select
+          searchable
+          required
+          value={formData.state || ''}
+          onChange={(e) => {
+            const nextState = e.target.value;
+            const nextCities = buildCityDropdownOptions(nextState, states, districts, branches, '');
+            const keepCity = nextCities.find(
+              (c) => c.toLowerCase() === (formData.city || '').trim().toLowerCase()
+            ) || '';
+            setFormData((prev) => ({ ...prev, state: nextState, city: keepCity }));
+          }}
+        >
+          <option value="">-- Select State --</option>
+          {buildStateDropdownOptions(states, branches, formData.state).map((st) => (
+            <option key={st} value={st}>{st}</option>
+          ))}
+        </Select>
+      </div>
+      <div className="flex flex-col">
+        <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+          City *
+        </Label>
+        <Select
+          searchable
+          required
+          value={formData.city || ''}
+          onChange={(e) => handleChange('city', e.target.value)}
+        >
+          <option value="">-- Select City --</option>
+          {buildCityDropdownOptions(formData.state, states, districts, branches, formData.city).map((ct) => (
+            <option key={ct} value={ct}>{ct}</option>
+          ))}
+        </Select>
+      </div>
+      <div className="flex flex-col">
+        <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+          Pincode *
+        </Label>
+        <Input
+          type="text"
+          required
+          inputMode="numeric"
+          maxLength={6}
+          placeholder="400001"
+          value={formData.pincode || ''}
+          onChange={(e) => handleChange('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))}
+          className="h-10 text-sm font-mono bg-white"
+        />
+      </div>
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-slate-50/60 text-slate-900 font-sans pb-16">
       
@@ -715,62 +774,7 @@ export default function CustomerSelfFillPage() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="flex flex-col">
-                    <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                      State *
-                    </Label>
-                    <Select
-                      searchable
-                      required
-                      value={formData.state || ''}
-                      onChange={(e) => {
-                        const nextState = e.target.value;
-                        const nextCities = buildCityDropdownOptions(nextState, states, districts, branches, '');
-                        const keepCity = nextCities.find(
-                          (c) => c.toLowerCase() === (formData.city || '').trim().toLowerCase()
-                        ) || '';
-                        setFormData((prev) => ({ ...prev, state: nextState, city: keepCity }));
-                      }}
-                    >
-                      <option value="">-- Select State --</option>
-                      {buildStateDropdownOptions(states, branches, formData.state).map((st) => (
-                        <option key={st} value={st}>{st}</option>
-                      ))}
-                    </Select>
-                  </div>
-                  <div className="flex flex-col">
-                    <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                      City *
-                    </Label>
-                    <Select
-                      searchable
-                      required
-                      value={formData.city || ''}
-                      onChange={(e) => handleChange('city', e.target.value)}
-                    >
-                      <option value="">-- Select City --</option>
-                      {buildCityDropdownOptions(formData.state, states, districts, branches, formData.city).map((ct) => (
-                        <option key={ct} value={ct}>{ct}</option>
-                      ))}
-                    </Select>
-                  </div>
-                  <div className="flex flex-col">
-                    <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                      Pincode *
-                    </Label>
-                    <Input
-                      type="text"
-                      required
-                      inputMode="numeric"
-                      maxLength={6}
-                      placeholder="400001"
-                      value={formData.pincode || ''}
-                      onChange={(e) => handleChange('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      className="h-10 text-sm font-mono bg-white"
-                    />
-                  </div>
-                </div>
+                {isIndividual && renderLocationFields()}
               </div>
 
               {/* SECTION 2: Identity & PAN Verification */}
@@ -1199,6 +1203,8 @@ export default function CustomerSelfFillPage() {
                       />
                     </div>
                   </div>
+
+                  {renderLocationFields()}
 
                   <div className="flex flex-col">
                     <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
