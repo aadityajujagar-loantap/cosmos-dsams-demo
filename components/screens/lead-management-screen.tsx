@@ -1835,6 +1835,79 @@ const setFilters = (newFilters: {
     }
   };
 
+  const renderCreateLocationFields = () => (
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
+      <div className="flex flex-col">
+        <div className="h-5 flex items-center">
+          <Label className="text-xs font-bold text-slate-700 leading-none">
+            State <span className="text-rose-500 font-bold">*</span>
+          </Label>
+        </div>
+        <Select
+          searchable
+          required
+          searchPlaceholder="Search state..."
+          value={createForm.state || ""}
+          onChange={(e) => {
+            const nextState = e.target.value;
+            const nextCities = buildCityDropdownOptions(nextState, states, districts, branches, "");
+            const keepCity = nextCities.find(
+              (c) => c.toLowerCase() === (createForm.city || "").trim().toLowerCase()
+            ) || "";
+            setCreateForm((prev) => ({ ...prev, state: nextState, city: keepCity }));
+          }}
+          className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
+        >
+          <option value="">-- Choose State --</option>
+          {buildStateDropdownOptions(states, branches, createForm.state).map((st) => (
+            <option key={st} value={st}>{st}</option>
+          ))}
+        </Select>
+      </div>
+
+      <div className="flex flex-col">
+        <div className="h-5 flex items-center">
+          <Label className="text-xs font-bold text-slate-700 leading-none">
+            City <span className="text-rose-500 font-bold">*</span>
+          </Label>
+        </div>
+        <Select
+          searchable
+          required
+          searchPlaceholder="Search city..."
+          value={createForm.city || ""}
+          onChange={(e) => setCreateForm({ ...createForm, city: e.target.value })}
+          className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
+        >
+          <option value="">-- Choose City --</option>
+          {buildCityDropdownOptions(createForm.state, states, districts, branches, createForm.city).map((ct) => (
+            <option key={ct} value={ct}>{ct}</option>
+          ))}
+        </Select>
+      </div>
+
+      <div className="flex flex-col">
+        <div className="h-5 flex items-center">
+          <Label className="text-xs font-bold text-slate-700 leading-none">
+            Pincode <span className="text-rose-500 font-bold">*</span>
+          </Label>
+        </div>
+        <Input
+          type="text"
+          required
+          inputMode="numeric"
+          maxLength={6}
+          placeholder="400001"
+          value={createForm.pincode || ""}
+          onChange={(e) =>
+            setCreateForm({ ...createForm, pincode: e.target.value.replace(/\D/g, "").slice(0, 6) })
+          }
+          className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
+        />
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -2472,76 +2545,7 @@ const setFilters = (newFilters: {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
-                  <div className="flex flex-col">
-                    <div className="h-5 flex items-center">
-                      <Label className="text-xs font-bold text-slate-700 leading-none">
-                        State <span className="text-rose-500 font-bold">*</span>
-                      </Label>
-                    </div>
-                    <Select
-                      searchable
-                      required
-                      searchPlaceholder="Search state..."
-                      value={createForm.state || ""}
-                      onChange={(e) => {
-                        const nextState = e.target.value;
-                        const nextCities = buildCityDropdownOptions(nextState, states, districts, branches, "");
-                        const keepCity = nextCities.find(
-                          (c) => c.toLowerCase() === (createForm.city || "").trim().toLowerCase()
-                        ) || "";
-                        setCreateForm((prev) => ({ ...prev, state: nextState, city: keepCity }));
-                      }}
-                      className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
-                    >
-                      <option value="">-- Choose State --</option>
-                      {buildStateDropdownOptions(states, branches, createForm.state).map((st) => (
-                        <option key={st} value={st}>{st}</option>
-                      ))}
-                    </Select>
-                  </div>
-
-                  <div className="flex flex-col">
-                    <div className="h-5 flex items-center">
-                      <Label className="text-xs font-bold text-slate-700 leading-none">
-                        City <span className="text-rose-500 font-bold">*</span>
-                      </Label>
-                    </div>
-                    <Select
-                      searchable
-                      required
-                      searchPlaceholder="Search city..."
-                      value={createForm.city || ""}
-                      onChange={(e) => setCreateForm({ ...createForm, city: e.target.value })}
-                      className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
-                    >
-                      <option value="">-- Choose City --</option>
-                      {buildCityDropdownOptions(createForm.state, states, districts, branches, createForm.city).map((ct) => (
-                        <option key={ct} value={ct}>{ct}</option>
-                      ))}
-                    </Select>
-                  </div>
-
-                  <div className="flex flex-col">
-                    <div className="h-5 flex items-center">
-                      <Label className="text-xs font-bold text-slate-700 leading-none">
-                        Pincode <span className="text-rose-500 font-bold">*</span>
-                      </Label>
-                    </div>
-                    <Input
-                      type="text"
-                      required
-                      inputMode="numeric"
-                      maxLength={6}
-                      placeholder="400001"
-                      value={createForm.pincode || ""}
-                      onChange={(e) =>
-                        setCreateForm({ ...createForm, pincode: e.target.value.replace(/\D/g, "").slice(0, 6) })
-                      }
-                      className="mt-1.5 font-mono text-xs sm:text-sm h-9 bg-white"
-                    />
-                  </div>
-                </div>
+                {isIndividualConstitution(createForm.constitution) && renderCreateLocationFields()}
               </div>
 
               {/* 2. Applicant Profile Details (required before NSDL PAN verification) */}
@@ -2942,6 +2946,8 @@ const setFilters = (newFilters: {
                           className="mt-1.5 text-xs sm:text-sm h-9 bg-white"
                         />
                       </div>
+
+                      {renderCreateLocationFields()}
 
                       <div className="flex flex-col">
                         <div className="h-5 flex items-center">
