@@ -29,31 +29,28 @@ const FALLBACK_LOAN_PURPOSES: Record<string, string[]> = {
   HOME_LOAN_NEW: ["Purchase of Residential Property"],
   HOME_LOAN_RESALE: ["Purchase of Residential Property"],
   HOME_LOAN_CONSTRUCTION: ["Construction of Residential Property"],
-  HOME_LOAN_TAKEOVER: ["Takeover of Existing Home Loan"],
-  COSMO_TOPUP: ["Home Civil Repairs / Renovation", "Home Appliances/ Furniture / Interior Decoration"],
+  HOME_LOAN_TAKEOVER: ["Takeover of existing Home Loan"],
+  COSMO_TOPUP: ["Home Civil Repaires/ Renovation", "Home Appliances/ Furniture/ Interior Decoration"],
+  NEW_CAR: ["To Purchase New Car for Personal Use"],
+  COMMERCIAL_VEHICLE: ["To Purchase New Commercial Vehicle for passenger and Goods Transport"],
+  SMALL_BUSINESS: ["Expansion of Business", "Other"],
+  COSMO_UDYOG: ["Expansion of Business", "Other"],
+  EDUCATION: ["Higher Education In India/Abroad"],
   MORTGAGE: [
-    "Consumption for Education Purpose",
-    "Home repairs",
-    "Home Appliances/Furniture",
+    "Consumption of Education Purpose",
+    "Home Repaires",
+    "Home Appliances/ Furniture",
     "Medical Expenses of Family Members",
-    "Repayment of Debts",
+    "Repayments of Debts",
     "Expansion of Business",
     "Others"
   ],
-  EDUCATION: ["Higher Education in India/Abroad"],
-  PERSONAL: [
-    "Repayment of Personal Debts",
-    "Family Function/Ceremony",
-    "Medical Expenses of Family Members",
-    "Other Consumption Purpose",
-    "Home repairs",
-    "Consumption for Education Purpose"
-  ],
-  NEW_CAR: ["To purchase New Car for Personal Use"],
-  TWO_WHEELER: ["To purchase New Two Wheeler for Personal Use"],
-  RESALE_CAR: ["To purchase Resale Car for Personal Use"],
-  COMMERCIAL_VEHICLE: ["To purchase New Commercial Vehicle for Passenger and Goods Transport"],
-  CONSUMER_DURABLE: ["Purchase of Solar Equipments"]
+  PHARMA: ["Expansion of Business", "Others"],
+  HELLO_DOCTOR: [
+    "For setting up clinic / hospital",
+    "For purchase of equipment's / furniture / fixtures at the clinic or hospital",
+    "Renovation of Clinic / Hospital"
+  ]
 };
 
 /**
@@ -74,46 +71,34 @@ export function getLoanPurposeOptionsFromApi(
 
   const matchedPrefixes: string[] = [];
 
-  if ((combined.includes('new') || combined.includes('purchase')) && (combined.includes('home') || combined.includes('housing'))) {
-    matchedPrefixes.push('HOME_LOAN_NEW', 'HOME_LOAN');
-  } else if (combined.includes('resale') && (combined.includes('home') || combined.includes('housing'))) {
-    matchedPrefixes.push('HOME_LOAN_RESALE', 'HOME_LOAN');
-  } else if (combined.includes('construction') && (combined.includes('home') || combined.includes('housing'))) {
-    matchedPrefixes.push('HOME_LOAN_CONSTRUCTION', 'HOME_LOAN');
-  } else if (combined.includes('takeover') && (combined.includes('home') || combined.includes('housing'))) {
-    matchedPrefixes.push('HOME_LOAN_TAKEOVER', 'HOME_LOAN');
-  } else if (combined.includes('home') || combined.includes('housing')) {
-    matchedPrefixes.push('HOME_LOAN_NEW', 'HOME_LOAN_RESALE', 'HOME_LOAN_CONSTRUCTION', 'HOME_LOAN_TAKEOVER', 'HOME_LOAN', 'COSMO_TOPUP');
-  } else if (combined.includes('cosmo topup') || combined.includes('delight') || (combined.includes('top-up') && combined.includes('home'))) {
-    matchedPrefixes.push('COSMO_TOPUP', 'HOME_LOAN');
-  } else if (combined.includes('mortgage') || combined.includes('lap') || combined.includes('property')) {
+  if (combined.includes('cosmo topup') || combined.includes('delight') || combined.includes('top up') || combined.includes('top-up')) {
+    matchedPrefixes.push('COSMO_TOPUP');
+  } else if (combined.includes('mortgage') || combined.includes('lap')) {
     matchedPrefixes.push('MORTGAGE');
+  } else if ((combined.includes('new') || combined.includes('purchase')) && (combined.includes('home') || combined.includes('housing'))) {
+    matchedPrefixes.push('HOME_LOAN_NEW');
+  } else if (combined.includes('resale') && (combined.includes('home') || combined.includes('housing'))) {
+    matchedPrefixes.push('HOME_LOAN_RESALE');
+  } else if (combined.includes('construction') && (combined.includes('home') || combined.includes('housing'))) {
+    matchedPrefixes.push('HOME_LOAN_CONSTRUCTION');
+  } else if (combined.includes('takeover') && (combined.includes('home') || combined.includes('housing'))) {
+    matchedPrefixes.push('HOME_LOAN_TAKEOVER');
+  } else if (combined.includes('home') || combined.includes('housing')) {
+    matchedPrefixes.push('HOME_LOAN_NEW', 'HOME_LOAN_RESALE', 'HOME_LOAN_CONSTRUCTION', 'HOME_LOAN_TAKEOVER', 'COSMO_TOPUP');
+  } else if (combined.includes('commercial vehicle') || combined.includes('comm. vehicle') || combined.includes('cv')) {
+    matchedPrefixes.push('COMMERCIAL_VEHICLE');
+  } else if (combined.includes('car') || combined.includes('four wheeler') || combined.includes('auto')) {
+    matchedPrefixes.push('NEW_CAR');
+  } else if (combined.includes('small business')) {
+    matchedPrefixes.push('SMALL_BUSINESS');
+  } else if (combined.includes('udyog')) {
+    matchedPrefixes.push('COSMO_UDYOG');
   } else if (combined.includes('education')) {
     matchedPrefixes.push('EDUCATION');
-  } else if (combined.includes('personal')) {
-    matchedPrefixes.push('PERSONAL');
-  } else if (combined.includes('two wheeler') || combined.includes('2 wheeler') || combined.includes('bike')) {
-    matchedPrefixes.push('TWO_WHEELER', 'VEHICLE');
-  } else if (combined.includes('resale') && combined.includes('car')) {
-    matchedPrefixes.push('RESALE_CAR', 'VEHICLE');
-  } else if (combined.includes('commercial vehicle') || combined.includes('comm. vehicle') || combined.includes('cv')) {
-    matchedPrefixes.push('COMMERCIAL_VEHICLE', 'VEHICLE');
-  } else if (combined.includes('car') || combined.includes('four wheeler') || combined.includes('auto')) {
-    matchedPrefixes.push('NEW_CAR', 'RESALE_CAR', 'VEHICLE');
-  } else if (combined.includes('durable') || combined.includes('solar')) {
-    matchedPrefixes.push('CONSUMER_DURABLE');
-  } else if (
-    combined.includes('business') ||
-    combined.includes('pharmaceutical') ||
-    combined.includes('doctor') ||
-    combined.includes('udyog') ||
-    combined.includes('cash credit') ||
-    combined.includes('credit') ||
-    combined.includes('machinery') ||
-    combined.includes('equipment') ||
-    combined.includes('furniture')
-  ) {
-    matchedPrefixes.push('MORTGAGE', 'PERSONAL');
+  } else if (combined.includes('pharma')) {
+    matchedPrefixes.push('PHARMA');
+  } else if (combined.includes('doctor')) {
+    matchedPrefixes.push('HELLO_DOCTOR');
   }
 
   if (validApiItems.length === 0) {
@@ -129,8 +114,8 @@ export function getLoanPurposeOptionsFromApi(
     return [
       "Purchase of Residential Property",
       "Construction of Residential Property",
-      "Takeover of Existing Home Loan",
-      "Home Civil Repairs / Renovation"
+      "Takeover of existing Home Loan",
+      "Home Civil Repaires/ Renovation"
     ];
   }
 
