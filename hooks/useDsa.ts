@@ -1022,6 +1022,15 @@ export function useDsa() {
       setActionLoading(true);
       try {
         const response = await adminApi.deleteDsaDocument(idOrCode, payload);
+        setCurrentDsa((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            documents: (prev.documents || []).filter(
+              (doc: any) => String(doc.id) !== String(payload.document_id)
+            ),
+          };
+        });
         toast({
           title: "Document deleted",
           description: "Document removed successfully.",
