@@ -11433,11 +11433,6 @@ export function DsaProfilePage({ id }: { id: string }) {
                               <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
                                 Multiple Allowed
                               </span>
-                              {isL2ToL7User && (
-                                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                  Auto-Verified
-                                </span>
-                              )}
                             </div>
                             <p className="text-xs text-slate-500">
                               {isL2ToL7User
