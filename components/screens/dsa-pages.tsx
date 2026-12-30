@@ -8713,190 +8713,6 @@ const resolveStageStatus = (
                       KYC Verification
                     </h3>
                     <div className="flex items-center gap-2">
-                      {canCheckerVerifyKyc && (
-                        <Button
-                          size="sm"
-                          type="button"
-                          disabled={Object.values(verifyingKyc).some(Boolean)}
-                          onClick={async () => {
-                            if (!dsa) return;
-                            setVerifyingKyc({
-                              pan: true,
-                              gst: true,
-                              bank: true,
-                              udyam: true,
-                              cibil: true,
-                              aml: true,
-                            });
-                            const dsaIdNum = Number(dsa.id);
-                            let hasError = false;
-                            const newVerified: { [key: string]: boolean } = {};
-                            const newFailed: { [key: string]: boolean } = {};
-                            try {
-                              const tasks: {
-                                key: string;
-                                promise: Promise<any>;
-                              }[] = [];
-                              if (dsa.gst_applicable && dsa.gst) {
-                                tasks.push({
-                                  key: "gst",
-                                  promise: triggerCheckerVerification(
-                                    dsa.id,
-                                    "GST_BASIC_DETAILS",
-                                    { gstin: dsa.gst, pan: dsa.pan },
-                                  ),
-                                });
-                              }
-                              if (dsa.account_number && dsa.ifsc) {
-                                tasks.push({
-                                  key: "bank",
-                                  promise: adminApi.verifyBankAccount({
-                                    account_number: dsa.account_number,
-                                    ifsc: dsa.ifsc,
-                                    dsa_id: dsaIdNum,
-                                  }),
-                                });
-                              }
-                              const regNo =
-                                (dsa as any)?.udyam_no ||
-                                (dsa as any)?.udyam_registration_no ||
-                                (dsa.business_license_no && /UDYAM-[A-Z]{2}-\d{2}-\d{7}/i.test(dsa.business_license_no) ? dsa.business_license_no : "");
-                              if (regNo) {
-                                tasks.push({
-                                  key: "udyam",
-                                  promise: (async () => {
-                                    try {
-                                      await triggerCheckerVerification(
-                                        dsa.id,
-                                        "UDYAM",
-                                      );
-                                    } catch {}
-                                    return adminApi.verifyUdyam({
-                                      registration_number: regNo,
-                                      dsa_id: dsaIdNum,
-                                    });
-                                  })(),
-                                });
-                              }
-                              if (
-                                !isMakerUser &&
-                                (canCheckerVerifyKyc ||
-                                  isCheckerUserOrLevel ||
-                                  isCheckerRole)
-                              ) {
-                                const isEntity =
-                                  (dsa.dsa_type || "").toUpperCase() === "ENTITY" ||
-                                  (dsa.entity_type || "").toUpperCase() === "ENTITY" ||
-                                  ((dsa.business_type || "").toUpperCase() !== "INDIVIDUAL" && (dsa.business_type || "").trim() !== "");
-                                const cibilCode = isEntity
-                                  ? "CIBIL_COMMERCIAL"
-                                  : "CIBIL_CONSUMER";
-                                tasks.push({
-                                  key: "cibil",
-                                  promise: triggerCheckerVerification(
-                                    dsa.id,
-                                    cibilCode,
-                                    {
-                                      pan: dsa.pan,
-                                      entity_name: dsa.entity_name || dsa.name,
-                                    },
-                                  ),
-                                });
-                                tasks.push({
-                                  key: "aml",
-                                  promise: triggerCheckerVerification(
-                                    dsa.id,
-                                    "AML_COMPASS",
-                                    { name: dsa.name, pan: dsa.pan },
-                                  ),
-                                });
-                              }
-
-                              const results = await Promise.allSettled(
-                                tasks.map((t) => t.promise),
-                              );
-
-                              results.forEach((res, idx) => {
-                                const key = tasks[idx].key;
-                                if (
-                                  res.status === "fulfilled" &&
-                                  res.value &&
-                                  res.value.success !== false &&
-                                  res.value.is_success !== false
-                                ) {
-                                  newVerified[key] = true;
-                                  newFailed[key] = false;
-                                  if (key === "cibil" || key === "aml") {
-                                    setCheckerKycAttempted(key as any, true);
-                                    setCheckerKycAttemptedState((prev) => ({
-                                      ...prev,
-                                      [key]: true,
-                                    }));
-                                  }
-                                } else {
-                                  hasError = true;
-                                  newVerified[key] = false;
-                                  newFailed[key] = true;
-                                }
-                              });
-
-                              setVerifiedKyc((prev) => ({
-                                ...prev,
-                                ...newVerified,
-                              }));
-                              setFailedKyc((prev) => ({
-                                ...prev,
-                                ...newFailed,
-                              }));
-                              await loadKycHistory(dsa.id);
-                              await fetchDsaDetail(dsa.id);
-
-                              if (hasError) {
-                                toast({
-                                  title: "Some KYC Checks Incomplete",
-                                  description:
-                                    "One or more verification steps returned errors or require manual review.",
-                                  variant: "warning",
-                                });
-                              } else {
-                                toast({
-                                  title: "All KYC Checks Verified",
-                                  description:
-                                    "PAN, GSTIN, Bank BAV, Udyam MSME, CIBIL, and AML checks executed successfully via API gateways.",
-                                  variant: "success",
-                                });
-                              }
-                            } catch {
-                              toast({
-                                title: "Verification Error",
-                                description:
-                                  "Failed to execute one or more KYC verification steps.",
-                                variant: "destructive",
-                              });
-                            } finally {
-                              setVerifyingKyc({});
-                            }
-                          }}
-                          className="text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center gap-1.5 h-auto py-1 px-3 shadow-sm"
-                        >
-                          {Object.values(verifyingKyc).some(Boolean) ? (
-                            <>
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              Checking All...
-                            </>
-                          ) : !isAllKycVerified ? (
-                            <>
-                              <ShieldCheck className="h-3.5 w-3.5" />
-                              Check All KYC
-                            </>
-                          ) : (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-emerald-400" />
-                              Re-Check All KYC
-                            </>
-                          )}
-                        </Button>
-                      )}
                       <StatusBadge status={getDsaDisplayStatus(dsa)} />
                     </div>
                   </div>
@@ -9891,7 +9707,7 @@ const resolveStageStatus = (
                   <div className="space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       {/* Sub-Category Toggle Navigation */}
-                      <div className="flex flex-wrap items-center gap-2 p-1.5 bg-slate-100/90 rounded-lg border border-slate-200/80">
+                      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-lg border border-slate-200">
                         {categoryConfigs.map((cat) => {
                           const isActive = docSubTab === cat.id;
                           const Icon = cat.icon;
@@ -9925,29 +9741,39 @@ const resolveStageStatus = (
                               className={cn(
                                 "flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all",
                                 isActive
-                                  ? "bg-white text-slate-950 shadow-xs border border-slate-200/80"
-                                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60",
+                                  ? "bg-blue-600 text-white shadow-xs"
+                                  : "text-slate-600 hover:text-slate-900 hover:bg-white/80",
                               )}
                             >
                               <Icon
                                 className={cn(
                                   "h-3.5 w-3.5",
-                                  isActive ? "text-blue-600" : "text-slate-400",
+                                  isActive ? "text-white" : "text-slate-400",
                                 )}
                               />
                               <span>{cat.label}</span>
                               {hasPending ? (
                                 <span className="relative flex h-1.5 w-1.5 shrink-0" title="Pending items in this section">
-                                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-60" />
-                                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#0095da]" />
+                                  <span
+                                    className={cn(
+                                      "animate-ping absolute inline-flex h-full w-full rounded-full opacity-60",
+                                      isActive ? "bg-white" : "bg-sky-400",
+                                    )}
+                                  />
+                                  <span
+                                    className={cn(
+                                      "relative inline-flex rounded-full h-1.5 w-1.5",
+                                      isActive ? "bg-white" : "bg-[#0095da]",
+                                    )}
+                                  />
                                 </span>
                               ) : null}
                               <span
                                 className={cn(
                                   "inline-flex items-center justify-center px-1.5 py-0.2 rounded-full text-[10px] font-bold min-w-4 text-center",
                                   isActive
-                                    ? "bg-slate-100 text-slate-800"
-                                    : "bg-slate-200/80 text-slate-500",
+                                    ? "bg-white/25 text-white"
+                                    : "bg-slate-200/80 text-slate-600",
                                 )}
                               >
                                 {uploadedCount}
@@ -9957,7 +9783,7 @@ const resolveStageStatus = (
                                   className={cn(
                                     "inline-flex items-center justify-center px-1.5 py-0.2 rounded text-[10px] font-bold",
                                     isActive
-                                      ? "bg-amber-100 text-amber-900 border border-amber-300"
+                                      ? "bg-amber-100 text-amber-900 border border-amber-200"
                                       : "bg-amber-50 text-amber-800 border border-amber-200/70",
                                   )}
                                   title={`${missingCount} missing document(s)`}
@@ -9969,85 +9795,6 @@ const resolveStageStatus = (
                           );
                         })}
                       </div>
-
-                      {canApproveDocs && hasUnverifiedApplicantDocs && (
-                        <div className="flex flex-col items-start sm:items-end gap-1">
-                        <Button
-                          size="sm"
-                          type="button"
-                          disabled={!isVisitReportUploaded}
-                          title={!isVisitReportUploaded ? "Upload the Physical Visit Report before bulk verify" : undefined}
-                          onClick={async () => {
-                            const toVerify = applicantReviewDocs.filter(
-                              (d: any) =>
-                                getEffectiveDocStatus(d) !== "Verified",
-                            );
-                            const succeededIds: Array<number | string> = [];
-                            let failedCount = 0;
-
-                            await Promise.all(
-                              toVerify.map(async (doc: any) => {
-                                if (typeof doc.id === "number") {
-                                  try {
-                                    const res = await updateDsaDocumentStatus(dsa.id, {
-                                      document_id: doc.id,
-                                      status: "Verified",
-                                      remarks: `Bulk verified by ${currentUser?.name || "Reviewer"}`,
-                                    });
-                                    if (res) {
-                                      succeededIds.push(doc.id);
-                                    } else {
-                                      failedCount++;
-                                    }
-                                  } catch {
-                                    failedCount++;
-                                  }
-                                } else if (doc.id !== undefined && doc.id !== null) {
-                                  succeededIds.push(doc.id);
-                                }
-                              }),
-                            );
-                            if (succeededIds.length > 0) {
-                              setManuallyVerifiedDocIds(
-                                (prev) => new Set([...prev, ...succeededIds]),
-                              );
-                              setCheckerVerifiedDocIds(
-                                (prev) => new Set([...prev, ...succeededIds]),
-                              );
-                              setManuallyFailedDocIds((prev) => {
-                                const next = new Set(prev);
-                                succeededIds.forEach((id: any) => next.delete(id));
-                                return next;
-                              });
-                            }
-                            await fetchBackendDocuments(true);
-                            await fetchDsaDetail(dsa.id);
-                            if (failedCount > 0) {
-                              toast({
-                                title: "Partial Verification Only",
-                                description: `${failedCount} document(s) could not be verified. Please verify them individually and ensure all pending documents are Checked.`,
-                                variant: "warning",
-                              });
-                            } else {
-                              toast({
-                                title: "All Partner Documents Verified",
-                                description: `All ${applicantReviewDocs.length} partner documents have been verified.`,
-                                variant: "success",
-                              });
-                            }
-                          }}
-                          className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 h-auto py-1.5 px-3 shadow-sm self-start sm:self-auto"
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                          Verify All Documents ({applicantReviewDocs.length})
-                        </Button>
-                        {!isVisitReportUploaded && (
-                          <span className="text-[11px] font-medium text-amber-700">
-                            Upload the Physical Visit Report to enable bulk verify.
-                          </span>
-                        )}
-                        </div>
-                      )}
                     </div>
 
                     {/* Maker ITR Year-Wise Upload Section */}
