@@ -6249,7 +6249,8 @@ export function DsaProfilePage({ id }: { id: string }) {
   );
 
   // Document Operations RBAC:
-  // ONLY Maker can re-upload or upload general missing documents; Maker and AGM can upload/replace visit_report
+  // ONLY Maker can re-upload or upload general missing documents; Maker and AGM can upload/replace visit_report.
+  // All internal workflow roles L1 (Maker) through L7 (HO Credit Head) can upload Other Documents.
   const canMakerReuploadDocs = Boolean(
     isMakerUser &&
     dsa?.operational_status !== "ACTIVE" &&
@@ -6260,6 +6261,50 @@ export function DsaProfilePage({ id }: { id: string }) {
     dsa?.operational_status !== "ACTIVE" &&
     dsa?.onboarding_status !== "REJECTED",
   );
+  const isL2ToL7User = Boolean(
+    !isMakerUser &&
+    isBankUser &&
+    (isCheckerRole ||
+      isSubRegionRole ||
+      isAgmUser ||
+      isDgmRole ||
+      isRegionHeadRole ||
+      isHoOfficerRole ||
+      isHoHeadRole ||
+      isL7User ||
+      isCheckerLevel ||
+      isAdminOrSuperAdmin ||
+      workflowLevelInfo.currentLevel >= 2),
+  );
+  const canUploadOtherDocs = Boolean(
+    (isMakerUser || isL2ToL7User) &&
+    dsa?.operational_status !== "ACTIVE" &&
+    dsa?.onboarding_status !== "REJECTED",
+  );
+
+  const isL2ToL7UploadedOtherDoc = (doc: any): boolean => {
+    if (!doc) return false;
+    const dt = String(doc.document_type || doc.type || "")
+      .toLowerCase()
+      .trim();
+    if (dt !== "other_document" && dt !== "other_documents") return false;
+    const rem = String(doc.remarks || "");
+    return /\b(?:re-)?uploaded by\s+(?:checker|branch checker|sub-region staff|sub-region checker|sub-region head|agm|dgm|deputy general manager|region head|regional head|branch regional head|ho credit officer|credit officer|head office credit officer|ho credit head|credit head|head office credit head|approving authority|national approver|dsa manager|dsa credit|admin|super admin|level\s*[2-7]|l[2-7])\b/i.test(
+      rem,
+    );
+  };
+
+  const getOtherDocsUploaderRoleLabel = (): string => {
+    if (isMakerUser) return "Maker";
+    if (isHoHeadRole || isL7Role) return "HO Credit Head";
+    if (isHoOfficerRole) return "HO Credit Officer";
+    if (isRegionHeadRole) return "Region Head";
+    if (isDgmRole) return "DGM";
+    if (isSubRegionRole || isAgmUser) return "Sub-Region Head";
+    if (isAdminOrSuperAdmin || isL7User) return "Admin";
+    if (isCheckerRole) return "Checker";
+    return currentUser?.role || "Reviewer";
+  };
 
   // Maker AND Checker can verify documents (Task 24).
   const canApproveDocs = Boolean(
@@ -6268,12 +6313,13 @@ export function DsaProfilePage({ id }: { id: string }) {
     dsa?.onboarding_status !== "REJECTED",
   );
 
-  // DD Review Report verification stays Checker-only; system-generated docs cannot be verified manually.
+  // DD Review Report verification stays Checker-only; system-generated & L2-L7 uploaded docs cannot be manually verified.
   const canApproveDoc = (doc: any): boolean =>
     canApproveDocs &&
     !isApplicationFormDocument(doc) &&
     !isCibilReportDocument(doc) &&
     !isEmpanelmentLetterDocument(doc) &&
+    !isL2ToL7UploadedOtherDoc(doc) &&
     (!isDdReviewReportDocument(doc) ||
       isCheckerRole ||
       (isCheckerLevel && !isMakerUser));
@@ -6393,10 +6439,12 @@ export function DsaProfilePage({ id }: { id: string }) {
                 : availableFinancialYears[0];
         }
         const preservedTitle = extractOtherDocumentTitle(doc) || undefined;
+        const uploaderLabel = getOtherDocsUploaderRoleLabel();
+        const actorName = currentUser?.name || uploaderLabel;
         const remarkParts = [
           preservedTitle ? `Document Title: ${preservedTitle}` : null,
           fy ? `Financial Year: ${fy}` : null,
-          `Re-uploaded by Maker (${currentUser?.name || "Maker"})`,
+          `Re-uploaded by ${uploaderLabel} (${actorName})`,
         ].filter(Boolean);
         await uploadDsaDocument(dsa.id, {
           file,
@@ -6443,7 +6491,10 @@ export function DsaProfilePage({ id }: { id: string }) {
 
       toast({
         title: "Document Re-uploaded",
-        description: `${formatDocumentType(docType, doc)} replaced successfully. Status is reset to Pending for Checker review.`,
+        description:
+          !isMakerUser && docType === "other_document"
+            ? `${formatDocumentType(docType, doc)} replaced successfully and marked as Verified.`
+            : `${formatDocumentType(docType, doc)} replaced successfully. Status is reset to Pending for Checker review.`,
         variant: "success",
       });
     } catch (err: any) {
@@ -6488,10 +6539,12 @@ export function DsaProfilePage({ id }: { id: string }) {
 
     setIsUploadingOtherDocs(true);
     const trimmedTitle = otherDocTitle.trim();
-    const actorName = currentUser?.name || "Maker";
+    const uploaderRoleLabel = getOtherDocsUploaderRoleLabel();
+    const actorName = currentUser?.name || uploaderRoleLabel;
+    const uploadAttribution = `Uploaded by ${uploaderRoleLabel} (${actorName})`;
     const remarks = trimmedTitle
-      ? `Document Title: ${trimmedTitle} | Uploaded by Maker (${actorName})`
-      : `Uploaded by Maker (${actorName})`;
+      ? `Document Title: ${trimmedTitle} | ${uploadAttribution}`
+      : uploadAttribution;
 
     let uploadedCount = 0;
     const failedFiles: string[] = [];
@@ -6534,7 +6587,9 @@ export function DsaProfilePage({ id }: { id: string }) {
             uploadedCount === 1
               ? "Other Document Uploaded"
               : `${uploadedCount} Other Documents Uploaded`,
-          description: `${uploadedCount} supporting document${uploadedCount === 1 ? "" : "s"} uploaded and visible across all approval levels.`,
+          description: isL2ToL7User
+            ? `${uploadedCount} supporting document${uploadedCount === 1 ? "" : "s"} uploaded and marked as Verified.`
+            : `${uploadedCount} supporting document${uploadedCount === 1 ? "" : "s"} uploaded and visible across all approval levels.`,
           variant: "success",
         });
       } else if (uploadedCount > 0) {
@@ -11365,8 +11420,8 @@ export function DsaProfilePage({ id }: { id: string }) {
                       </div>
                     </div>
 
-                    {/* Upload Multiple Other Documents (Maker only, Other Documents subtab) */}
-                    {docSubTab === "other" && canMakerReuploadDocs && (
+                    {/* Upload Multiple Other Documents (All L1-L7 workflow users, Other Documents subtab) */}
+                    {docSubTab === "other" && canUploadOtherDocs && (
                       <div className="rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-white p-4 shadow-2xs">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="space-y-1">
@@ -11378,9 +11433,16 @@ export function DsaProfilePage({ id }: { id: string }) {
                               <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
                                 Multiple Allowed
                               </span>
+                              {isL2ToL7User && (
+                                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  Auto-Verified
+                                </span>
+                              )}
                             </div>
                             <p className="text-xs text-slate-500">
-                              Select one or multiple supporting files (.pdf, .jpg, .jpeg, .png · Max 10MB each).
+                              {isL2ToL7User
+                                ? "Select one or multiple supporting files (.pdf, .jpg, .jpeg, .png · Max 10MB each). Uploaded documents are automatically marked as Verified."
+                                : "Select one or multiple supporting files (.pdf, .jpg, .jpeg, .png · Max 10MB each)."}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -11462,13 +11524,23 @@ export function DsaProfilePage({ id }: { id: string }) {
                           canVerifyCurrentDoc &&
                           effectiveStatus !== "Verified" &&
                           effectiveStatus !== "Failed";
+                        const isHigherUploadedOtherDoc =
+                          isL2ToL7UploadedOtherDoc(doc);
+                        const canModifyOtherDocAsL2ToL7 =
+                          isHigherUploadedOtherDoc &&
+                          canUploadOtherDocs &&
+                          isL2ToL7User;
                         const canReuploadCurrentDoc =
-                          (canMakerReuploadDocs ||
+                          ((canMakerReuploadDocs &&
+                            !isHigherUploadedOtherDoc) ||
+                            canModifyOtherDocAsL2ToL7 ||
                             (isVisitReport && canUploadVisitReport)) &&
                           !isViewOnlyDoc &&
                           !isDdReport;
                         const canDeleteCurrentDoc =
-                          canMakerReuploadDocs &&
+                          ((canMakerReuploadDocs &&
+                            !isHigherUploadedOtherDoc) ||
+                            canModifyOtherDocAsL2ToL7) &&
                           !isViewOnlyDoc &&
                           !isDdReport &&
                           typeof doc.id === "number";
