@@ -585,6 +585,31 @@ export function isItrDocument(docOrType?: any): boolean {
   );
 }
 
+function extractOtherDocumentTitle(doc?: any): string | null {
+  if (!doc || typeof doc !== "object") return null;
+
+  for (const candidate of [doc.document_title, doc.title]) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+
+  if (typeof doc.remarks === "string" && doc.remarks.trim()) {
+    const richMatch = doc.remarks.match(
+      /document title:\s*(.+?)(?=\s*\|\s*(?:financial year:|uploaded by|re-uploaded by|verified by|bulk verified by|rejected by|checked by|attached during|status|$)|$)/i,
+    );
+    if (richMatch?.[1]?.trim()) {
+      return richMatch[1].trim();
+    }
+    const simpleMatch = doc.remarks.match(/document title:\s*([^|]+)/i);
+    if (simpleMatch?.[1]?.trim()) {
+      return simpleMatch[1].trim();
+    }
+  }
+
+  return null;
+}
+
 export function formatDocumentType(type?: string, doc?: any): string {
   if (!type && !doc) return "Document Preview";
   const actualType = type || doc?.document_type || doc?.type || "";
@@ -596,15 +621,11 @@ export function formatDocumentType(type?: string, doc?: any): string {
   const actualTypeLower = String(actualType).toLowerCase().trim();
   if (
     actualTypeLower === "other_document" ||
-    actualTypeLower === "other_documents"
+    actualTypeLower === "other_documents" ||
+    actualTypeLower === "other_docs" ||
+    actualTypeLower === "other"
   ) {
-    const titleMatch = doc?.remarks
-      ? String(doc.remarks).match(/document title:\s*([^|]+)/i)
-      : null;
-    if (titleMatch?.[1]?.trim()) {
-      return titleMatch[1].trim();
-    }
-    return "Other Document";
+    return extractOtherDocumentTitle(doc) || "Other Document";
   }
 
   let fy = "";
@@ -5104,6 +5125,7 @@ export function DsaProfilePage({ id }: { id: string }) {
     setManuallyFailedDocIds(new Set());
     setCheckerVerifiedDocIds(new Set());
     setBackendDocs([]);
+    setOtherDocTitle("");
     docsFetchedForDsaRef.current = null;
   }, [dsa?.id]);
 
@@ -5621,22 +5643,21 @@ const resolveStageStatus = (
         if (!fy && isItr) {
           fy = docType === "itr_year_1" ? availableFinancialYears[0] : docType === "itr_year_2" ? availableFinancialYears[1] : availableFinancialYears[0];
         }
-        const existingTitleMatch = doc.remarks
-          ? String(doc.remarks).match(/document title:\s*([^|]+)/i)
-          : null;
-        const preservedTitle = existingTitleMatch?.[1]?.trim();
+        const preservedTitle = extractOtherDocumentTitle(doc) || undefined;
+        const remarkParts = [
+          preservedTitle ? `Document Title: ${preservedTitle}` : null,
+          fy ? `Financial Year: ${fy}` : null,
+          `Re-uploaded by Maker (${currentUser?.name || "Maker"})`,
+        ].filter(Boolean);
         await uploadDsaDocument(dsa.id, {
           file,
           document_type: docType,
+          document_title: preservedTitle,
           owner_name: dsa.name,
           financial_year: fy,
           replace_document_id:
             typeof doc.id === "number" && doc.id < 100000 ? doc.id : undefined,
-          remarks: fy
-            ? `Financial Year: ${fy} | Re-uploaded by Maker (${currentUser?.name || "Maker"})`
-            : preservedTitle
-              ? `Document Title: ${preservedTitle} | Re-uploaded by Maker (${currentUser?.name || "Maker"})`
-              : `Re-uploaded by Maker (${currentUser?.name || "Maker"})`,
+          remarks: remarkParts.join(" | "),
         });
       }
 
@@ -5738,6 +5759,7 @@ const resolveStageStatus = (
           await adminApi.uploadDsaDocument(dsa.id, {
             file,
             document_type: "other_document",
+            document_title: trimmedTitle || undefined,
             owner_name: dsa.name,
             remarks,
           });
@@ -10160,10 +10182,10 @@ const resolveStageStatus = (
                               type="text"
                               value={otherDocTitle}
                               onChange={(e) => setOtherDocTitle(e.target.value)}
-                              placeholder="Document title (optional)"
+                              placeholder="Document name / title (e.g. NOC Letter)"
                               disabled={isUploadingOtherDocs}
-                              maxLength={100}
-                              className="text-xs px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 w-48"
+                              maxLength={191}
+                              className="text-xs px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 w-56"
                             />
                             <input
                               id={`maker-other-docs-input-${dsa.id}`}

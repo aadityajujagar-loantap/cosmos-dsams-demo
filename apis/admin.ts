@@ -1254,7 +1254,7 @@ export const adminApi = {
 
   uploadDsaDocument: async (
     idOrCode: number | string,
-    payload: { file?: File; document_base64?: string; file_name?: string; document_type: string; owner_name?: string; remarks?: string; financial_year?: string; replace_document_id?: number }
+    payload: { file?: File; document_base64?: string; file_name?: string; document_type: string; document_title?: string; owner_name?: string; remarks?: string; financial_year?: string; replace_document_id?: number }
   ): Promise<BackendResponse<DsaDocument>> => {
     if (payload.file && payload.file.size > 10 * 1024 * 1024) {
       throw new Error("File size exceeds maximum allowed limit of 10MB.");
@@ -1279,6 +1279,7 @@ export const adminApi = {
       method: "POST",
       body: JSON.stringify({
         document_type: payload.document_type,
+        document_title: payload.document_title?.trim() || null,
         file_name: fileName || "document.pdf",
         document_base64: base64Data,
         owner_name: payload.owner_name || null,
