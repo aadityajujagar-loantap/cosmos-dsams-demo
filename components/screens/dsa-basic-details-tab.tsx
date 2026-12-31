@@ -21,7 +21,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { Button, Input, Label, Select, StatusBadge } from "@/components/ui/primitives";
-import { cn, formatDate } from "@/lib/utils";
+import { cn, formatDate, getEducationCertificateLabelForDsa, isQualificationRequiringCertificate } from "@/lib/utils";
 
 const BUSINESS_LICENSE_OPTIONS = [
   { key: "SHOP_ACT", label: "Shop Act" },
@@ -370,18 +370,21 @@ function SupportingDocInput({
   file,
   onPick,
   onClear,
+  labelOverride,
 }: {
   field: string;
   file?: File | null;
   onPick: (f: File | null) => void;
   onClear: () => void;
+  labelOverride?: string;
 }) {
   const linked = DOC_LINKED_FIELDS[field];
   if (!linked) return null;
+  const displayLabel = labelOverride || linked.label;
   return (
     <div className="mt-2 rounded-md border border-dashed border-amber-300 bg-amber-50/60 p-2.5">
       <Label className="text-[11px] font-semibold text-amber-800 mb-1 block">
-        Supporting document required — {linked.label} *
+        Supporting document required — {displayLabel} *
       </Label>
       {file ? (
         <div className="flex items-center justify-between gap-2">
@@ -545,6 +548,12 @@ export function DsaBasicDetailsTab({
         const requiredKey = f === "udyam_no" ? "UDYAM" : "SHOP_ACT";
         if (!selLicenses.includes(requiredKey)) return false;
         return isFieldChanged(f, formData[f], dsa);
+      }
+      if (f === "education_qualification") {
+        return (
+          isFieldChanged("education_qualification", formData.education_qualification, dsa) &&
+          isQualificationRequiringCertificate(formData.education_qualification)
+        );
       }
       if (!String(formData[f] || "").trim()) {
         return false;
@@ -916,7 +925,13 @@ export function DsaBasicDetailsTab({
     const changed = changedDocFields(block);
     const missing = changed.filter((f) => !supportingFiles[f]);
     if (missing.length > 0) {
-      const labels = missing.map((f) => DOC_LINKED_FIELDS[f].label).join(", ");
+      const labels = missing
+        .map((f) =>
+          f === "education_qualification"
+            ? getEducationCertificateLabelForDsa(formData.education_qualification)
+            : DOC_LINKED_FIELDS[f].label
+        )
+        .join(", ");
       setErrors((prev) => ({
         ...prev,
         _supporting: `Upload supporting document(s) for the changed field(s): ${labels}.`,
@@ -1037,7 +1052,10 @@ export function DsaBasicDetailsTab({
       const files: SupportingFile[] = changed.map((f) => ({
         document_type: DOC_LINKED_FIELDS[f].document_type,
         file: supportingFiles[f]!,
-        label: DOC_LINKED_FIELDS[f].label,
+        label:
+          f === "education_qualification"
+            ? getEducationCertificateLabelForDsa(formData.education_qualification)
+            : DOC_LINKED_FIELDS[f].label,
       }));
       const success = await onSaveBlock(block, payload, files);
       if (success) {
@@ -1330,19 +1348,33 @@ export function DsaBasicDetailsTab({
                     onChange={(e) => setFormData((prev) => ({ ...prev, education_qualification: e.target.value }))}
                   >
                     <option value="">Select Qualification</option>
-                    <option value="Graduate">Graduate</option>
+                    <option value="Professional Degree">Professional Degree</option>
                     <option value="Post Graduate">Post Graduate</option>
+                    <option value="Graduate">Graduate</option>
                     <option value="Undergraduate">Undergraduate</option>
+                    <option value="Diploma, ITI">Diploma, ITI</option>
+                    <option value="HSC & below">HSC &amp; below</option>
                     <option value="Professional (CA/CS/CFA)">Professional (CA/CS/CFA)</option>
                     <option value="Other">Other</option>
                     {formData.education_qualification &&
-                      !["Graduate", "Post Graduate", "Undergraduate", "Professional (CA/CS/CFA)", "Other"].includes(
+                      ![
+                        "Professional Degree",
+                        "Post Graduate",
+                        "Graduate",
+                        "Undergraduate",
+                        "Diploma, ITI",
+                        "HSC & below",
+                        "Professional (CA/CS/CFA)",
+                        "Other",
+                      ].includes(
                         formData.education_qualification
                       ) && <option value={formData.education_qualification}>{formData.education_qualification}</option>}
                   </Select>
-                  {isFieldChanged("education_qualification", formData.education_qualification, dsa) && (
+                  {isFieldChanged("education_qualification", formData.education_qualification, dsa) &&
+                    isQualificationRequiringCertificate(formData.education_qualification) && (
                     <SupportingDocInput
                       field="education_qualification"
+                      labelOverride={getEducationCertificateLabelForDsa(formData.education_qualification)}
                       file={supportingFiles.education_qualification}
                       onPick={(f) => pickSupportingFile("education_qualification", f)}
                       onClear={() => clearSupportingFile("education_qualification")}

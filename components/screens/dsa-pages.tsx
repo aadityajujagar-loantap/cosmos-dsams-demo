@@ -123,6 +123,8 @@ import {
   makeId,
   percent,
   getDsaDisplayStatus,
+  isEducationCertificateRequiredForDsa,
+  getEducationCertificateLabelForDsa,
 } from "@/lib/utils";
 
 export { getDsaDisplayStatus };
@@ -613,7 +615,7 @@ function extractOtherDocumentTitle(doc?: any): string | null {
   return null;
 }
 
-export function formatDocumentType(type?: string, doc?: any): string {
+export function formatDocumentType(type?: string, doc?: any, dsaContext?: any): string {
   if (!type && !doc) return "Document Preview";
   const actualType = type || doc?.document_type || doc?.type || "";
   if (isVisitReportDocument(actualType)) return "Physical Visit Report";
@@ -629,6 +631,22 @@ export function formatDocumentType(type?: string, doc?: any): string {
     actualTypeLower === "other"
   ) {
     return extractOtherDocumentTitle(doc) || "Other Document";
+  }
+
+  if (
+    actualTypeLower === "education_certificate" ||
+    actualTypeLower === "educational_qualification" ||
+    actualTypeLower === "qualification_certificate" ||
+    actualTypeLower === "education" ||
+    actualTypeLower === "qualification"
+  ) {
+    const explicitName =
+      typeof doc?.display_name === "string" && doc.display_name.includes("(")
+        ? doc.display_name.trim()
+        : "";
+    if (explicitName) return explicitName;
+    if (dsaContext) return getEducationCertificateLabelForDsa(dsaContext);
+    return "Educational Qualification Certificate";
   }
 
   let fy = "";
@@ -828,13 +846,18 @@ function isMandatoryDocumentForDsa(
     t === "stakeholder_pan_card" ||
     t === "stakeholder_aadhaar_card" ||
     t === "stakeholder_aadhaar_card_front" ||
-    t === "education_certificate" ||
     t === "dsa_consent_dpdp" ||
     t === "itr_year_1" ||
     t === "itr_1" ||
     t === "visit_report"
   ) {
     return true;
+  }
+
+  if (t === "education_certificate") {
+    return checklistItem
+      ? Boolean(checklistItem.is_required)
+      : isEducationCertificateRequiredForDsa(dsa);
   }
 
   const ownership = String(dsa?.business_premises_ownership || "").toLowerCase();
@@ -965,7 +988,7 @@ function buildUploadableMissingDocuments(params: {
     slots.push({
       slotKey: `del-${del?.id ?? tLower}`,
       document_type: rawType,
-      display_name: formatDocumentType(rawType, del),
+      display_name: formatDocumentType(rawType, del, dsa),
       requirement: "Mandatory — Deleted, upload to restore",
       staff_only: isVisit,
       isDeleted: true,
@@ -1040,7 +1063,7 @@ function buildUploadableMissingDocuments(params: {
     slots.push({
       slotKey: targetType,
       document_type: rawType,
-      display_name: formatDocumentType(rawType),
+      display_name: item?.display_name || formatDocumentType(rawType, undefined, dsa),
       requirement: "Mandatory",
       staff_only: false,
       financial_year: fy,
@@ -9262,6 +9285,10 @@ const resolveStageStatus = (
                       if (fetchBackendDocuments) {
                         await fetchBackendDocuments(true);
                       }
+                      adminApi
+                        .getDsaDocumentChecklist(dsa.id)
+                        .then((res: any) => setDocChecklist(res?.data ?? res))
+                        .catch(() => {});
                       return true;
                     }
                     return false;
@@ -10609,6 +10636,7 @@ const resolveStageStatus = (
                         const docDisplayTitle = formatDocumentType(
                           doc.document_type,
                           doc,
+                          dsa,
                         );
                         const docActionKey = String(
                           doc.id ?? `${docType}-${docIdx}`,
