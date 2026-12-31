@@ -42,7 +42,7 @@ import { getActiveBranchCode, getUserBranchScopeSync, setActiveBranchCode } from
 import type { DsaOnboardingDraft, DsaOnboardingDraftSavePayload } from "@/types/dsa";
 import { useToast } from "@/components/ui/toast";
 import { Button, Card, CardContent, DatePicker, Input, Label, Modal, Select } from "@/components/ui/primitives";
-import { cn, formatDate } from "@/lib/utils";
+import { cn, formatDate, getEducationCertificateLabelForDsa, isQualificationRequiringCertificate } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
 
 export type OnboardingMode = "branch" | "self";
@@ -109,7 +109,12 @@ const INDIVIDUAL_DOCS: DocDef[] = [
   { type: "pan_card", label: "PAN Card", required: true, requirementLabel: "Mandatory" },
   { type: "aadhaar_card_front", label: "Aadhaar Card (Front / Both Sides)", required: true, requirementLabel: "Mandatory" },
   { type: "aadhaar_card_back", label: "Aadhaar Card (Back Side)", required: false, requirementLabel: "Optional" },
-  { type: "education_certificate", label: "Educational Qualification Certificate (Graduation)", required: true, requirementLabel: "Mandatory" },
+  {
+    type: "education_certificate",
+    label: "Educational Qualification Certificate (Graduation)",
+    required: (state) => isQualificationRequiringCertificate(state?.education_qualification),
+    requirementLabel: "Optional (Mandatory for Graduate / PG / Professional)",
+  },
   { type: "dsa_consent_dpdp", label: "DSA Consent Format (as per DPDP Act)", required: true, requirementLabel: "Mandatory" },
   { type: "visit_report", label: "Office Visit Report", required: false, requirementLabel: "Optional (Maker Review)", staffOnly: true },
   { type: "brief_profile", label: "Brief profile of DSA", required: false, requirementLabel: "Optional" },
@@ -122,7 +127,15 @@ const ENTITY_DOCS: DocDef[] = [
   { type: "stakeholder_pan_card", label: "At least one Key Person / Partner / Director — PAN Card", required: true, requirementLabel: "Mandatory" },
   { type: "stakeholder_aadhaar_card_front", label: "At least one Key Person / Partner / Director — Aadhaar Card (Front / Both Sides)", required: true, requirementLabel: "Mandatory" },
   { type: "stakeholder_aadhaar_card_back", label: "At least one Key Person / Partner / Director — Aadhaar Card (Back Side)", required: false, requirementLabel: "Optional" },
-  { type: "education_certificate", label: "Educational Qualification Certificate (Graduation)", required: true, requirementLabel: "Mandatory" },
+  {
+    type: "education_certificate",
+    label: "Educational Qualification Certificate (Graduation)",
+    required: (state) =>
+      isQualificationRequiringCertificate(state?.education_qualification) ||
+      (Array.isArray(state?.stakeholders) &&
+        state.stakeholders.some((s: any) => isQualificationRequiringCertificate(s?.qualification))),
+    requirementLabel: "Optional (Mandatory for Graduate / PG / Professional)",
+  },
   { type: "dsa_consent_dpdp", label: "DSA Consent Format (as per DPDP Act)", required: true, requirementLabel: "Mandatory" },
   { type: "partnership_deed", label: "Partnership Deed (if applicable)", required: false, requirementLabel: "Optional" },
   { type: "visit_report", label: "Office Visit Report", required: false, requirementLabel: "Optional (Maker Review)", staffOnly: true },
@@ -456,7 +469,7 @@ function getDocDisplayLabel(key: string, docList?: DocDef[]): string {
     aadhaar_card_front: "Aadhaar Card (Front / Both Sides)",
     aadhaar_card_back: "Aadhaar Card (Back Side)",
     recent_photograph: "Recent Photograph",
-    education_certificate: "Educational Qualification Certificate (Graduation)",
+    education_certificate: "Educational Qualification Certificate",
     dsa_consent_dpdp: "DSA Consent & Declaration (DPDP Act)",
     visit_report: "Office Visit Report",
     brief_profile: "Brief Profile of DSA",
@@ -2206,6 +2219,8 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     gst_applicable: gstApplicable,
     has_experience: hasExperience,
     has_license: hasLicense,
+    education_qualification: educationQualification,
+    stakeholders,
   };
 
   const isAadhaarBackVisible =
@@ -2215,7 +2230,16 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     );
 
   const currentDocList = useMemo(() => {
+    const isEduCertRequired =
+      dsaType === "INDIVIDUAL"
+        ? isQualificationRequiringCertificate(educationQualification)
+        : isQualificationRequiringCertificate(educationQualification) ||
+          stakeholders.some((s) => isQualificationRequiringCertificate(s.qualification));
+
     const baseList = (dsaType === "INDIVIDUAL" ? INDIVIDUAL_DOCS : ENTITY_DOCS).filter((d) => {
+      if (d.type === "education_certificate" && !isEduCertRequired) {
+        return false;
+      }
       if (
         (d.type === "aadhaar_card_back" || d.type === "stakeholder_aadhaar_card_back") &&
         !isAadhaarBackVisible
@@ -2331,7 +2355,19 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       }
     }
 
-    return list;
+    const resolvedEduLabel = getEducationCertificateLabelForDsa(
+      dsaType === "INDIVIDUAL"
+        ? educationQualification
+        : {
+            dsa_type: dsaType,
+            education_qualification: educationQualification,
+            stakeholders,
+          }
+    );
+
+    return list.map((d) =>
+      d.type === "education_certificate" ? { ...d, label: resolvedEduLabel } : d
+    );
   }, [
     dsaType,
     mode,
@@ -2344,6 +2380,8 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     gstNumber,
     constitution,
     isAadhaarBackVisible,
+    educationQualification,
+    stakeholders,
   ]);
 
   const allItrYears = useMemo(() => {
@@ -3788,7 +3826,11 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         setCreatedDsaId(resultDsa.id);
       }
 
-      const docEntries = Object.entries(uploadedDocs);
+      const docEntries = Object.entries(uploadedDocs).filter(
+        ([docType]) =>
+          docType !== "education_certificate" ||
+          currentDocList.some((d) => d.type === "education_certificate")
+      );
       for (const [docType, docData] of docEntries) {
         const uploadSig = `${docType}:${docData.name}:${docData.size}`;
         if (uploadedDocKeysRef.current.has(uploadSig)) {
@@ -6641,7 +6683,12 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                           <div className="flex items-center gap-2">
                             <FileText className={`h-4 w-4 flex-shrink-0 ${attached ? "text-emerald-600" : "text-slate-400"}`} />
                             <span className="text-sm font-bold text-slate-800">
-                              {doc.label}{required && <span className="text-red-500 font-bold ml-0.5" style={{ color: "#ef4444" }}>*</span>}
+                              {doc.label}
+                              {required ? (
+                                <span className="text-red-500 font-bold ml-0.5" style={{ color: "#ef4444" }}>*</span>
+                              ) : (
+                                <span className="text-xs font-normal text-slate-400 ml-1.5">(Optional)</span>
+                              )}
                             </span>
                           </div>
                           <span className="text-[10px] text-slate-400 block font-normal ml-6 mt-0.5">
@@ -7581,7 +7628,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                 <div className="bg-[#0f172a] text-white px-3.5 py-2 text-xs font-bold uppercase tracking-wider rounded-t flex items-center justify-between">
                   <span>SECTION 5: Uploaded Documents Checklist</span>
                   <span className="text-[11px] font-normal normal-case opacity-90">
-                    {Object.keys(uploadedDocs).length} Files Attached
+                    {Object.keys(uploadedDocs).filter((k) => k !== "education_certificate" || currentDocList.some((d) => d.type === "education_certificate")).length} Files Attached
                   </span>
                 </div>
                 <div className="overflow-x-auto">
@@ -7594,8 +7641,10 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                       </tr>
                     </thead>
                     <tbody>
-                      {Object.keys(uploadedDocs).length > 0 ? (
-                        Object.entries(uploadedDocs).map(([key, item], idx) => (
+                      {Object.entries(uploadedDocs).filter(([key]) => key !== "education_certificate" || currentDocList.some((d) => d.type === "education_certificate")).length > 0 ? (
+                        Object.entries(uploadedDocs)
+                          .filter(([key]) => key !== "education_certificate" || currentDocList.some((d) => d.type === "education_certificate"))
+                          .map(([key, item], idx) => (
                           <tr key={key} className="bg-white">
                             <td className="border border-slate-300 p-2 text-slate-500 font-medium text-center w-12">{idx + 1}</td>
                             <td className="border border-slate-300 p-2 font-bold text-slate-800">

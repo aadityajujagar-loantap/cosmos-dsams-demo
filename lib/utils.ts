@@ -376,3 +376,131 @@ export function resolveLocationFromBranch(
   const city = matchedDistrict?.district_name || rawCity;
   return { city, state };
 }
+
+const BELOW_GRADUATE_PHRASES = [
+  "below graduate",
+  "undergraduate",
+  "under graduate",
+  "10th",
+  "12th",
+  "high school",
+  "secondary",
+  "senior secondary",
+  "matriculation",
+  "intermediate",
+  "unqualified",
+  "illiterate",
+  "other",
+];
+
+const BELOW_GRADUATE_SHORT_WORDS = ["hsc", "ssc", "none"];
+
+const GRADUATE_PHRASES = [
+  "post graduate",
+  "postgraduate",
+  "professional degree",
+  "diploma, iti",
+  "diploma",
+  "doctorate",
+  "above graduate",
+  "higher education",
+  "chartered accountant",
+  "graduate",
+  "master",
+  "bachelor",
+  "degree",
+  "b.tech",
+  "btech",
+  "m.tech",
+  "mtech",
+  "b.sc",
+  "m.sc",
+  "b.com",
+  "m.com",
+];
+
+const GRADUATE_SHORT_WORDS = [
+  "iti", "phd", "b.e", "mba", "bsc", "msc", "bcom", "mcom", "bba", "bca", "mca", "llb", "llm", "mbbs", "icwa", "ca", "cs", "cfa", "cwa", "md", "ms",
+];
+
+function containsWholeToken(text: string, token: string): boolean {
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "i").test(text);
+}
+
+/**
+ * Returns true when an education qualification requires mandatory Graduation / PG certificate upload.
+ */
+export function isQualificationRequiringCertificate(qualification?: string | null): boolean {
+  const raw = String(qualification ?? "").trim();
+  if (!raw) return false;
+
+  const normalized = raw.replace(/_/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+
+  if (
+    BELOW_GRADUATE_PHRASES.some((p) => normalized.includes(p)) ||
+    BELOW_GRADUATE_SHORT_WORDS.some((w) => containsWholeToken(normalized, w))
+  ) {
+    return false;
+  }
+
+  if (
+    GRADUATE_PHRASES.some((p) => normalized.includes(p)) ||
+    GRADUATE_SHORT_WORDS.some((w) => containsWholeToken(normalized, w))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Determines if Educational Qualification Certificate is mandatory for a DSA record.
+ */
+export function isEducationCertificateRequiredForDsa(dsa: any): boolean {
+  if (!dsa) return false;
+  if (isQualificationRequiringCertificate(dsa.education_qualification)) {
+    return true;
+  }
+  const typeUpper = String(dsa.dsa_type || "").toUpperCase();
+  if (typeUpper === "ENTITY" && Array.isArray(dsa.stakeholders)) {
+    return dsa.stakeholders.some((s: any) =>
+      isQualificationRequiringCertificate(s?.qualification)
+    );
+  }
+  return false;
+}
+
+export function formatQualificationCertificateSuffix(qualification?: string | null): string | null {
+  const raw = String(qualification ?? "").trim();
+  if (!raw || !isQualificationRequiringCertificate(raw)) return null;
+
+  const key = raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  if (key === "graduate") return "Graduation";
+  if (key === "post graduate" || key === "postgraduate") return "Post Graduate";
+  if (key === "professional degree") return "Professional Degree";
+  if (key === "diploma, iti" || key === "diploma iti") return "Diploma, ITI";
+  return raw;
+}
+
+export function getEducationCertificateLabelForDsa(dsaOrQualification: any): string {
+  if (typeof dsaOrQualification === "string" || dsaOrQualification === null || dsaOrQualification === undefined) {
+    const suffix = formatQualificationCertificateSuffix(dsaOrQualification);
+    return suffix ? `Educational Qualification Certificate (${suffix})` : "Educational Qualification Certificate";
+  }
+
+  const labels: string[] = [];
+  const mainSuffix = formatQualificationCertificateSuffix(dsaOrQualification.education_qualification);
+  if (mainSuffix) labels.push(mainSuffix);
+
+  if (Array.isArray(dsaOrQualification.stakeholders)) {
+    for (const s of dsaOrQualification.stakeholders) {
+      const stkSuffix = formatQualificationCertificateSuffix(s?.qualification);
+      if (stkSuffix) labels.push(stkSuffix);
+    }
+  }
+
+  const unique = Array.from(new Set(labels));
+  if (unique.length === 0) return "Educational Qualification Certificate";
+  return `Educational Qualification Certificate (${unique.join(", ")})`;
+}
