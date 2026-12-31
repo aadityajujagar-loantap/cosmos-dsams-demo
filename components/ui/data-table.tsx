@@ -22,6 +22,8 @@ export interface TableFilter {
   value: string;
 }
 
+const DEFAULT_PAGE_SIZE_OPTIONS = [10, 25, 50, 100, 200, 400];
+
 export function DataTable<T extends { id: string }>({
   actions,
   columns,
@@ -31,6 +33,7 @@ export function DataTable<T extends { id: string }>({
   filters = [],
   items,
   pageSize = 10,
+  pageSizeOptions = DEFAULT_PAGE_SIZE_OPTIONS,
   searchKeys,
 }: {
   actions?: (item: T) => ReactNode;
@@ -41,11 +44,17 @@ export function DataTable<T extends { id: string }>({
   filters?: TableFilter[];
   items: T[];
   pageSize?: number;
+  pageSizeOptions?: number[];
   searchKeys: (keyof T)[];
 }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState<number | "all">(pageSize);
   const [sort, setSort] = useState<{ direction: "asc" | "desc"; key: string } | null>(null);
+
+  const normalizedPageSizeOptions = useMemo(() => {
+    return Array.from(new Set([...pageSizeOptions, pageSize].filter((n) => n > 0))).sort((a, b) => a - b);
+  }, [pageSize, pageSizeOptions]);
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -69,9 +78,10 @@ export function DataTable<T extends { id: string }>({
     return sorted;
   }, [columns, items, query, searchKeys, sort]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const effectivePageSize = rowsPerPage === "all" ? Math.max(1, filtered.length) : Math.max(1, rowsPerPage);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / effectivePageSize));
   const safePage = Math.min(page, totalPages);
-  const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const visible = filtered.slice((safePage - 1) * effectivePageSize, safePage * effectivePageSize);
 
   function toggleSort(column: Column<T>) {
     if (!column.sortable) return;
@@ -212,10 +222,34 @@ export function DataTable<T extends { id: string }>({
       )}
 
       <div className="flex flex-col gap-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between">
-        <span>
-          Showing {visible.length === 0 ? 0 : (safePage - 1) * pageSize + 1}-
-          {Math.min(safePage * pageSize, filtered.length)} of {filtered.length}
-        </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <span>
+            Showing {visible.length === 0 ? 0 : (safePage - 1) * effectivePageSize + 1}-
+            {Math.min(safePage * effectivePageSize, filtered.length)} of {filtered.length}
+          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-500">Rows:</span>
+            <Select
+              aria-label="Rows per page"
+              buttonClassName="h-8 py-1 text-xs"
+              className="w-24"
+              onChange={(event) => {
+                const next = event.target.value;
+                setRowsPerPage(next === "all" ? "all" : Number(next));
+                setPage(1);
+              }}
+              searchable={false}
+              value={rowsPerPage === "all" ? "all" : String(rowsPerPage)}
+            >
+              {normalizedPageSizeOptions.map((option) => (
+                <option key={option} value={String(option)}>
+                  {option}
+                </option>
+              ))}
+              <option value="all">All</option>
+            </Select>
+          </div>
+        </div>
         <div className="flex items-center gap-2">
           <Button
             disabled={safePage <= 1}

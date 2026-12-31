@@ -688,6 +688,8 @@ export function UsersPage() {
               emptyDescription="Create the first backend user or adjust your filters."
               emptyTitle="No backend users found"
               items={filteredRows}
+              pageSize={100}
+              pageSizeOptions={[10, 25, 50, 100, 200, 400]}
               searchKeys={["name", "email", "phone", "ticketNo", "branchCode", "status"]}
             />
           )}
