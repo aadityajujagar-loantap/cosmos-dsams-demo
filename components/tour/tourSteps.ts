@@ -4,7 +4,7 @@ export const MAKER_STEPS: TourStep[] = [
   {
     id: "maker-step-1-tab",
     role: "maker",
-    badge: "Step 1 of 6 · Documents Checklist",
+    badge: "Step 1 of 5 · Documents Checklist",
     target: '[data-tour="tab-documents"]',
     title: "1. Open Documents Checklist",
     description:
@@ -16,33 +16,21 @@ export const MAKER_STEPS: TourStep[] = [
   {
     id: "maker-step-2-visit-report",
     role: "maker",
-    badge: "Step 2 of 6 · Physical Visit Report",
+    badge: "Step 2 of 5 · Verify Documents",
     target: '[data-tour="maker-documents-section"]',
-    title: "2. Upload All Pending Documents",
+    title: "2. Upload & Verify Documents Individually",
     description:
-      "Review the document checklist for missing items. Critical: You MUST upload the Physical Visit Report. The system will lock bulk verification until the visit report is uploaded and present.",
+      "Review the document checklist for missing items, upload the mandatory Physical Visit Report, and view and verify each partner document individually.",
     position: "top",
-    tab: "documents",
-    docSubTab: "kyc",
-  },
-  {
-    id: "maker-step-3-mass-verify",
-    role: "maker",
-    badge: "Step 3 of 6 · Mass Verify Docs",
-    target: '[data-tour="maker-mass-verify-btn"]',
-    title: "3. Mass Verify All Documents",
-    description:
-      "Once all pending applicant documents (including the Physical Visit Report) are uploaded, this 'Verify All Documents' button becomes active. Click it to verify all partner documents in a single click.",
-    position: "bottom",
     tab: "documents",
     docSubTab: "kyc",
   },
   {
     id: "maker-step-4-approval-tab",
     role: "maker",
-    badge: "Step 4 of 6 · DSA Approval Tab",
+    badge: "Step 3 of 5 · DSA Approval Tab",
     target: '[data-tour="tab-actions"]',
-    title: "4. Return to DSA Approval",
+    title: "3. Return to DSA Approval",
     description:
       "After verifying all documents, switch back to the 'DSA Approval' tab to complete the Maker stage and record your intake summary.",
     position: "bottom",
@@ -51,9 +39,9 @@ export const MAKER_STEPS: TourStep[] = [
   {
     id: "maker-step-5-submit",
     role: "maker",
-    badge: "Step 5 of 6 · Submit / Approve",
+    badge: "Step 4 of 5 · Submit / Approve",
     target: '[data-tour="workflow-approve-btn"]',
-    title: "5. Submit Case to Checker",
+    title: "4. Submit Case to Checker",
     description:
       "Click the green 'Submit to Checker' (or 'Approve') button, enter your Maker verification remarks in the dialog, and submit the case forward to Level 2 (Checker).",
     position: "top",
@@ -62,9 +50,9 @@ export const MAKER_STEPS: TourStep[] = [
   {
     id: "maker-step-6-query-back",
     role: "maker",
-    badge: "Step 6 of 6 · Query Response",
+    badge: "Step 5 of 5 · Query Response",
     target: '[data-tour="workflow-query-back-btn"]',
-    title: "6. Query Back to Checker",
+    title: "5. Query Back to Checker",
     description:
       "When Checker or an Approver returns a query on missing documents or discrepancies, review the query remarks, upload the rectified documents, and click 'Query Back to Checker' to resubmit the case.",
     position: "top",
@@ -92,7 +80,7 @@ export const CHECKER_STEPS: TourStep[] = [
     target: '[data-tour="checker-kyc-6-blocks"]',
     title: "2. Verify 6 Statutory KYC Blocks",
     description:
-      "Inspect all 6 statutory KYC verification blocks: (1) PAN via Income Tax gateway, (2) GSTIN lookup, (3) Bank Account Verification (Pennyless/Penny Drop BAV), (4) Udyam MSME registration, (5) CIBIL Consumer/Commercial Hard Pull, and (6) Compass AML anti-money laundering screening. Use 'Check All KYC' to run any pending statutory checks.",
+      "Inspect all 6 statutory KYC verification blocks: (1) PAN via Income Tax gateway, (2) GSTIN lookup, (3) Bank Account Verification (Pennyless/Penny Drop BAV), (4) Udyam MSME registration, (5) CIBIL Consumer/Commercial Hard Pull, and (6) Compass AML anti-money laundering screening. Trigger and verify each applicable statutory check individually.",
     position: "top",
     tab: "overview",
     appFormSubTab: "kyc",

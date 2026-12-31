@@ -2,6 +2,7 @@ export interface DsaDocument {
   id: number;
   dsa_id: number;
   owner_name: string | null;
+  document_title?: string | null;
   document_type: string;
   file_name: string;
   file_path: string;

@@ -20,6 +20,8 @@ import {
   UploadCloud,
   BarChart3,
   HelpCircle,
+  MoreVertical,
+  Trash2,
   X,
   Loader2,
   Send,
@@ -66,6 +68,7 @@ import {
 } from "@/components/module";
 import { Column, DataTable } from "@/components/ui/data-table";
 import {
+  Badge,
   Button,
   Card,
   CardContent,
@@ -610,6 +613,31 @@ export function isItrDocument(docOrType?: any): boolean {
   );
 }
 
+function extractOtherDocumentTitle(doc?: any): string | null {
+  if (!doc || typeof doc !== "object") return null;
+
+  for (const candidate of [doc.document_title, doc.title]) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+
+  if (typeof doc.remarks === "string" && doc.remarks.trim()) {
+    const richMatch = doc.remarks.match(
+      /document title:\s*(.+?)(?=\s*\|\s*(?:financial year:|uploaded by|re-uploaded by|verified by|bulk verified by|rejected by|checked by|attached during|status|$)|$)/i,
+    );
+    if (richMatch?.[1]?.trim()) {
+      return richMatch[1].trim();
+    }
+    const simpleMatch = doc.remarks.match(/document title:\s*([^|]+)/i);
+    if (simpleMatch?.[1]?.trim()) {
+      return simpleMatch[1].trim();
+    }
+  }
+
+  return null;
+}
+
 export function formatDocumentType(type?: string, doc?: any): string {
   if (!type && !doc) return "Document Preview";
   const actualType = type || doc?.document_type || doc?.type || "";
@@ -623,15 +651,11 @@ export function formatDocumentType(type?: string, doc?: any): string {
   const actualTypeLower = String(actualType).toLowerCase().trim();
   if (
     actualTypeLower === "other_document" ||
-    actualTypeLower === "other_documents"
+    actualTypeLower === "other_documents" ||
+    actualTypeLower === "other_docs" ||
+    actualTypeLower === "other"
   ) {
-    const titleMatch = doc?.remarks
-      ? String(doc.remarks).match(/document title:\s*([^|]+)/i)
-      : null;
-    if (titleMatch?.[1]?.trim()) {
-      return titleMatch[1].trim();
-    }
-    return "Other Document";
+    return extractOtherDocumentTitle(doc) || "Other Document";
   }
 
   let fy = "";
@@ -678,6 +702,8 @@ export function formatDocumentType(type?: string, doc?: any): string {
     business_license_udyam: "Udyam Registration Certificate",
     education_certificate: "Educational Qualification Certificate",
     dsa_consent_dpdp: "DSA Consent Format (DPDP Act)",
+    brief_profile: "Brief Profile of DSA",
+    experience_certificate: "Experience / Empanelment Certificate",
     gst_certificate: "GST Certificate",
     msme_certificate: "MSME Certificate",
     cin_llpin: "CIN / LLPIN Certificate",
@@ -696,6 +722,379 @@ export function formatDocumentType(type?: string, doc?: any): string {
   return String(actualType)
     .replace(/[_-]+/g, " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export interface MissingUploadSlot {
+  slotKey: string;
+  document_type: string;
+  display_name: string;
+  requirement: string;
+  staff_only?: boolean;
+  isDeleted?: boolean;
+  document_title?: string;
+  financial_year?: string;
+  file_name?: string;
+}
+
+const NON_UPLOADABLE_CHECKLIST_TYPES = new Set([
+  "application_form",
+  "dsa_application_form",
+  "cibil_report",
+  "cibil",
+  "cibil_consumer",
+  "cibil_commercial",
+  "due_diligence_review_report",
+  "due_diligence_report",
+  "due_diligence",
+  "empanelment_letter",
+  "dsa_empanelment_letter",
+  "agreement",
+  "signed_agreement",
+  "official_agreement",
+]);
+
+function isChecklistDocTypeUploaded(
+  targetType: string,
+  docsToCheck: any[],
+): boolean {
+  const target = targetType.toLowerCase().trim();
+  return docsToCheck.some((d: any) => {
+    const dt = String(d?.document_type || d?.type || "").toLowerCase().trim();
+    if (!dt) return false;
+    if (dt === target) return true;
+    if (target.startsWith("itr_year_")) {
+      const yr = target.replace("itr_year_", "");
+      return (
+        dt === `itr_${yr}` ||
+        (yr === "1" && (dt === "itr_returns" || dt === "itr" || dt === "it_returns"))
+      );
+    }
+    if (target === "itr_returns") {
+      return dt.startsWith("itr");
+    }
+    if (target === "aadhaar_card") {
+      return ["aadhaar_card", "aadhaar_card_front", "aadhaar", "aadhar", "aadhar_card"].includes(dt);
+    }
+    if (target === "stakeholder_aadhaar_card") {
+      return ["stakeholder_aadhaar_card", "stakeholder_aadhaar_card_front"].includes(dt);
+    }
+    if (target === "business_license") {
+      return (
+        dt.startsWith("business_license") ||
+        ["shop_act", "udyam", "msme_certificate", "cin_llpin", "trade_license"].includes(dt)
+      );
+    }
+    if (target === "recent_photograph") {
+      return ["recent_photograph", "photograph", "photo", "applicant_photo", "stakeholder_photograph"].includes(dt);
+    }
+    if (target === "stakeholder_photograph") {
+      return ["stakeholder_photograph", "key_person_photo", "photograph", "photo", "recent_photograph"].includes(dt);
+    }
+    if (target === "pan_card") {
+      return ["pan_card", "pan", "entity_pan_card", "entity_pan"].includes(dt);
+    }
+    if (target === "entity_pan_card") {
+      return ["entity_pan_card", "entity_pan", "pan_card", "pan"].includes(dt);
+    }
+    if (target === "stakeholder_pan_card") {
+      return ["stakeholder_pan_card", "stakeholder_pan", "key_person_pan"].includes(dt);
+    }
+    if (target === "education_certificate") {
+      return ["education_certificate", "education", "qualification", "educational_qualification", "degree"].includes(dt);
+    }
+    if (target === "experience_certificate") {
+      return ["experience_certificate", "experience", "exp_cert"].includes(dt);
+    }
+    if (target === "gst_certificate") {
+      return ["gst_certificate", "gst", "gstin_certificate"].includes(dt);
+    }
+    if (target === "rent_agreement") {
+      return ["rent_agreement", "rental_agreement", "lease_agreement"].includes(dt);
+    }
+    if (target === "address_proof") {
+      return ["address_proof", "office_address_proof", "residence_address_proof", "electricity_bill", "utility_bill"].includes(dt);
+    }
+    if (target === "dsa_consent_dpdp") {
+      return ["dsa_consent_dpdp", "consent", "dpdp", "dpdp_consent", "dsa_consent"].includes(dt);
+    }
+    if (target === "brief_profile") {
+      return ["brief_profile", "profile", "dsa_profile"].includes(dt);
+    }
+    if (target === "partnership_deed") {
+      return ["partnership_deed", "deed", "partnership_agreement"].includes(dt);
+    }
+    if (target === "board_resolution") {
+      return ["board_resolution", "resolution", "board_res"].includes(dt);
+    }
+    return false;
+  });
+}
+
+function isMandatoryDocumentForDsa(
+  rawType: string,
+  dsa: any,
+  checklistItem?: any,
+): boolean {
+  const t = String(rawType || "").toLowerCase().trim();
+  if (!t || NON_UPLOADABLE_CHECKLIST_TYPES.has(t)) return false;
+
+  if (
+    t === "other_document" ||
+    t === "other_documents" ||
+    t === "other_docs" ||
+    t === "other" ||
+    t === "brief_profile" ||
+    t === "partnership_deed" ||
+    t === "experience_certificate" ||
+    t === "aadhaar_card_back" ||
+    t === "stakeholder_aadhaar_card_back" ||
+    /^itr_year_[2-9]\d*$/.test(t) ||
+    /^itr_[2-9]\d*$/.test(t)
+  ) {
+    return false;
+  }
+
+  if (
+    t === "recent_photograph" ||
+    t === "pan_card" ||
+    t === "aadhaar_card" ||
+    t === "aadhaar_card_front" ||
+    t === "entity_pan_card" ||
+    t === "stakeholder_photograph" ||
+    t === "stakeholder_pan_card" ||
+    t === "stakeholder_aadhaar_card" ||
+    t === "stakeholder_aadhaar_card_front" ||
+    t === "education_certificate" ||
+    t === "dsa_consent_dpdp" ||
+    t === "itr_year_1" ||
+    t === "itr_1" ||
+    t === "visit_report"
+  ) {
+    return true;
+  }
+
+  const ownership = String(dsa?.business_premises_ownership || "").toLowerCase();
+  const constitutionUpper = String(dsa?.constitution || "").toUpperCase().trim();
+
+  if (t === "gst_certificate") {
+    return Boolean(checklistItem?.is_required || dsa?.gst_applicable);
+  }
+  if (t === "rent_agreement") {
+    return Boolean(checklistItem?.is_required || ownership.includes("rent"));
+  }
+  if (t === "address_proof") {
+    return Boolean(checklistItem?.is_required || ownership.includes("own"));
+  }
+  if (t === "board_resolution") {
+    return Boolean(
+      checklistItem?.is_required ||
+        [
+          "LLP",
+          "PVT LTD",
+          "PUBLIC LTD",
+          "TRUST",
+          "SOCIETY",
+          "CO-OP SOCIETY",
+          "CO-OPERATIVE SOCIETY",
+        ].includes(constitutionUpper),
+    );
+  }
+  if (t.startsWith("business_license")) {
+    let hasSelectedLic = false;
+    if (Array.isArray(dsa?.selected_licenses)) {
+      hasSelectedLic = dsa.selected_licenses.length > 0;
+    } else if (typeof dsa?.selected_licenses === "string") {
+      hasSelectedLic = dsa.selected_licenses.trim().length > 0;
+    }
+    return Boolean(
+      checklistItem?.is_required ||
+        (!dsa?.gst_applicable && (Boolean(dsa?.business_license_no) || hasSelectedLic)),
+    );
+  }
+
+  return Boolean(checklistItem?.is_required);
+}
+
+function buildUploadableMissingDocuments(params: {
+  docChecklist: any;
+  dsa: any;
+  docsToCheck: any[];
+  optimisticDeletedDocs: any[];
+  canMakerReuploadDocs: boolean;
+  canUploadVisitReport: boolean;
+  isVisitReportUploaded: boolean;
+  availableFinancialYears: string[];
+}): MissingUploadSlot[] {
+  const {
+    docChecklist,
+    dsa,
+    docsToCheck,
+    optimisticDeletedDocs,
+    canMakerReuploadDocs,
+    canUploadVisitReport,
+    isVisitReportUploaded,
+    availableFinancialYears,
+  } = params;
+
+  const slots: MissingUploadSlot[] = [];
+  const coveredTypes = new Set<string>();
+  const seenDeletedKeys = new Set<string>();
+
+  const checklistByType = new Map<string, any>();
+  for (const item of docChecklist?.checklist || []) {
+    const t = String(item?.document_type || "").toLowerCase().trim();
+    if (t) checklistByType.set(t, item);
+  }
+
+  const combinedDeleted = [
+    ...optimisticDeletedDocs,
+    ...((docChecklist?.deleted_documents as any[]) || []),
+  ];
+
+  // 1. Deleted MANDATORY documents appear in the exact subtab they were deleted from
+  for (const del of combinedDeleted) {
+    const rawType = String(del?.document_type || "").trim();
+    const tLower = rawType.toLowerCase();
+    if (!tLower || NON_UPLOADABLE_CHECKLIST_TYPES.has(tLower)) continue;
+
+    const matchedChk =
+      checklistByType.get(tLower) ||
+      (tLower === "stakeholder_aadhaar_card_front"
+        ? checklistByType.get("stakeholder_aadhaar_card")
+        : tLower === "aadhaar_card_front"
+          ? checklistByType.get("aadhaar_card")
+          : tLower.startsWith("business_license")
+            ? checklistByType.get("business_license")
+            : undefined);
+
+    if (!isMandatoryDocumentForDsa(tLower, dsa, matchedChk)) {
+      continue;
+    }
+
+    const isVisit = isVisitReportDocument(del);
+    if (isVisit && isVisitReportUploaded) continue;
+    if (isVisit && !canUploadVisitReport && !canMakerReuploadDocs) continue;
+    if (!isVisit && !canMakerReuploadDocs) continue;
+
+    const hasExactActive = docsToCheck.some((d: any) => {
+      const dt = String(d?.document_type || d?.type || "").toLowerCase().trim();
+      if (dt === tLower) return true;
+      if (tLower.startsWith("itr_year_")) {
+        return dt === `itr_${tLower.replace("itr_year_", "")}`;
+      }
+      return false;
+    });
+    if (hasExactActive) continue;
+
+    if (seenDeletedKeys.has(tLower)) continue;
+    seenDeletedKeys.add(tLower);
+
+    coveredTypes.add(tLower);
+    if (tLower === "stakeholder_aadhaar_card_front") {
+      coveredTypes.add("stakeholder_aadhaar_card");
+    } else if (tLower === "aadhaar_card_front") {
+      coveredTypes.add("aadhaar_card");
+    } else if (tLower.startsWith("business_license")) {
+      coveredTypes.add("business_license");
+    }
+
+    slots.push({
+      slotKey: `del-${del?.id ?? tLower}`,
+      document_type: rawType,
+      display_name: formatDocumentType(rawType, del),
+      requirement: "Mandatory — Deleted, upload to restore",
+      staff_only: isVisit,
+      isDeleted: true,
+      document_title: del?.document_title || undefined,
+      financial_year: del?.financial_year || undefined,
+      file_name: del?.file_name || undefined,
+    });
+  }
+
+  if (!canMakerReuploadDocs && !canUploadVisitReport) {
+    return slots;
+  }
+
+  // 2. Onboarding-selected mandatory business licenses when not GST-applicable
+  if (canMakerReuploadDocs && !dsa?.gst_applicable) {
+    let licenses: string[] = [];
+    if (Array.isArray(dsa?.selected_licenses)) {
+      licenses = dsa.selected_licenses;
+    } else if (typeof dsa?.selected_licenses === "string" && dsa.selected_licenses.trim()) {
+      licenses = dsa.selected_licenses.split(",").map((s: string) => s.trim()).filter(Boolean);
+    }
+    for (const licKey of licenses) {
+      const normKey = String(licKey).toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      if (!normKey) continue;
+      const licType = `business_license_${normKey}`;
+      coveredTypes.add("business_license");
+      if (coveredTypes.has(licType) || isChecklistDocTypeUploaded(licType, docsToCheck)) {
+        continue;
+      }
+      coveredTypes.add(licType);
+      slots.push({
+        slotKey: licType,
+        document_type: licType,
+        display_name: formatDocumentType(licType),
+        requirement: "Mandatory (Selected License)",
+        staff_only: false,
+      });
+    }
+  }
+
+  // 3. Mandatory onboarding & staff checklist documents not yet uploaded
+  for (const item of docChecklist?.checklist || []) {
+    const rawType = String(item?.document_type || "").trim();
+    const targetType = rawType.toLowerCase();
+    if (!targetType || !isMandatoryDocumentForDsa(targetType, dsa, item)) {
+      continue;
+    }
+
+    const isVisit = isVisitReportDocument(item) || Boolean(item?.staff_only);
+    if (isVisit) {
+      if (isVisitReportUploaded || !canUploadVisitReport || coveredTypes.has("visit_report")) {
+        continue;
+      }
+      coveredTypes.add("visit_report");
+      slots.push({
+        slotKey: "visit_report",
+        document_type: rawType,
+        display_name: "Office Visit Report",
+        requirement: "Mandatory — Maker or AGM must conduct physical visit and upload report",
+        staff_only: true,
+      });
+      continue;
+    }
+
+    if (!canMakerReuploadDocs) continue;
+    if (coveredTypes.has(targetType)) continue;
+    if (isChecklistDocTypeUploaded(targetType, docsToCheck)) continue;
+
+    coveredTypes.add(targetType);
+    const fy = targetType === "itr_year_1" ? availableFinancialYears[0] : undefined;
+
+    slots.push({
+      slotKey: targetType,
+      document_type: rawType,
+      display_name: formatDocumentType(rawType),
+      requirement: "Mandatory",
+      staff_only: false,
+      financial_year: fy,
+    });
+  }
+
+  // Fallback for visit_report when docChecklist has not loaded yet
+  if (!isVisitReportUploaded && canUploadVisitReport && !coveredTypes.has("visit_report")) {
+    slots.push({
+      slotKey: "visit_report",
+      document_type: "visit_report",
+      display_name: "Physical Visit Report",
+      requirement: "Mandatory — Maker or AGM must conduct physical visit and upload report",
+      staff_only: true,
+    });
+  }
+
+  return slots;
 }
 
 export function getEffectiveDsaCode(dsa: any): string {
@@ -731,35 +1130,59 @@ export function getDocDisplayStatus(
 
 export type DocumentSubTab = "all" | "kyc" | "exp" | "other";
 
-export function getDocumentCategory(docOrType?: any): DocumentSubTab {
-  if (!docOrType) return "other";
+function classifyCategoryString(raw: string): DocumentSubTab | null {
+  const s = raw.toLowerCase().replace(/[\s-]+/g, "_");
+  if (!s) return null;
 
-  if (typeof docOrType === "object") {
-    const rawType = String(docOrType.document_type || docOrType.type || "")
-      .toLowerCase()
-      .replace(/[\s_-]+/g, "_");
-    if (
-      rawType === "other_document" ||
-      rawType === "other_documents" ||
-      rawType === "other_docs" ||
-      rawType === "other"
-    ) {
-      return "other";
-    }
+  // Explicit Other Documents types take precedence over any keyword ambiguity
+  if (
+    s === "other_document" ||
+    s === "other_documents" ||
+    s === "other_docs" ||
+    s === "other" ||
+    s.includes("consent") ||
+    s.includes("dpdp") ||
+    s.includes("visit_report") ||
+    s.includes("brief_profile") ||
+    s.includes("dsa_profile") ||
+    s.includes("rent_agreement") ||
+    s.includes("rental_agreement") ||
+    s.includes("lease_agreement") ||
+    s.includes("address_proof") ||
+    s.includes("utility_bill") ||
+    s.includes("electricity_bill") ||
+    s.includes("partnership_deed") ||
+    s.includes("board_resolution") ||
+    s.includes("application_form") ||
+    s.includes("due_diligence") ||
+    s.includes("dd_review") ||
+    s.includes("empanelment_letter")
+  ) {
+    return "other";
   }
 
-  let text = "";
-  if (typeof docOrType === "string") {
-    text = docOrType;
-  } else {
-    text = `${docOrType.document_type || ""} ${docOrType.type || ""} ${docOrType.display_name || ""} ${docOrType.file_name || ""}`;
+  // Experience Certificates & Financials: education, GST, experience, ITRs
+  if (
+    s.includes("education") ||
+    s.includes("qualification") ||
+    /(^|_)gst(_|$)/.test(s) ||
+    s.includes("gstin") ||
+    s.includes("experience") ||
+    s.includes("exp_cert") ||
+    /(^|_)itr(_|$)/.test(s) ||
+    s.includes("itr_year") ||
+    s.includes("it_return") ||
+    s.includes("tax_return") ||
+    s.includes("financial_statement")
+  ) {
+    return "exp";
   }
-  const s = text.toLowerCase().replace(/[\s_-]+/g, "_");
 
-  // 1. KYC: business licence udyam, business shop act, photo, aadhaar, pan, bank account / cheque
-  const isKyc =
+  // KYC: PAN, Aadhaar, Photograph, Business Licenses (Udyam/Shop Act), CIBIL, Bank proof
+  if (
     /(^|_)pan(_|$)/.test(s) ||
     s.includes("pancard") ||
+    s.includes("pan_card") ||
     s.includes("aadhaar") ||
     s.includes("aadhar") ||
     s.includes("photo") ||
@@ -768,31 +1191,40 @@ export function getDocumentCategory(docOrType?: any): DocumentSubTab {
     s.includes("shopact") ||
     s.includes("business_license") ||
     s.includes("business_licence") ||
+    s.includes("trade_license") ||
     s.includes("cibil") ||
     s.includes("msme") ||
+    s.includes("cin_llpin") ||
+    s.includes("moa_aoa") ||
     /(^|_)bank(_|$)/.test(s) ||
     s.includes("cheque") ||
     s.includes("passbook") ||
-    s.includes("bav");
+    s.includes("bav")
+  ) {
+    return "kyc";
+  }
 
-  if (isKyc) return "kyc";
+  return null;
+}
 
-  // 2. Experience Certificates: education qualification cert, gst certificate, exp cert, itr return
-  const isExp =
-    s.includes("education") ||
-    s.includes("qualification") ||
-    /(^|_)gst(_|$)/.test(s) ||
-    s.includes("gstin") ||
-    s.includes("experience") ||
-    s.includes("exp_cert") ||
-    /(^|_)itr(_|$)/.test(s) ||
-    s.includes("it_return") ||
-    s.includes("tax_return");
+export function getDocumentCategory(docOrType?: any): DocumentSubTab {
+  if (!docOrType) return "other";
 
-  if (isExp) return "exp";
+  if (typeof docOrType === "string") {
+    return classifyCategoryString(docOrType) ?? "other";
+  }
 
-  // 3. Other Documents: consent dpdp, other, visit report, brief profile of dsa, rent, any other
-  return "other";
+  // Classify strictly by canonical document_type / type first so arbitrary upload file names never hijack subtabs
+  const typeText = `${docOrType.document_type || ""} ${docOrType.type || ""}`.trim();
+  const byType = classifyCategoryString(typeText);
+  if (byType) return byType;
+
+  const displayText = `${docOrType.display_name || ""}`.trim();
+  const byDisplay = classifyCategoryString(displayText);
+  if (byDisplay) return byDisplay;
+
+  const fileText = `${docOrType.file_name || ""}`.trim();
+  return classifyCategoryString(fileText) ?? "other";
 }
 
 export function DocumentViewerBody({
@@ -5202,6 +5634,10 @@ export function DsaProfilePage({ id }: { id: string }) {
 
   const [dsaAudit, setDsaAudit] = useState<any[]>([]);
   const [docChecklist, setDocChecklist] = useState<any>(null);
+  const [optimisticDeletedDocs, setOptimisticDeletedDocs] = useState<any[]>([]);
+  const [openDocActionMenuKey, setOpenDocActionMenuKey] = useState<string | null>(
+    null,
+  );
   const [previewDoc, setPreviewDoc] = useState<any | null>(null);
   const [viewedDocIds, setViewedDocIds] = useState<Set<number | string>>(
     new Set(),
@@ -5218,6 +5654,7 @@ export function DsaProfilePage({ id }: { id: string }) {
   const [reuploadingDocType, setReuploadingDocType] = useState<string | null>(
     null,
   );
+  const [verifyingDocKey, setVerifyingDocKey] = useState<string | null>(null);
   const [showAddItrSlot, setShowAddItrSlot] = useState<boolean>(false);
   const [extraItrYearNum, setExtraItrYearNum] = useState<number>(2);
   const [extraItrFy, setExtraItrFy] = useState<string>("2023-24");
@@ -5297,8 +5734,38 @@ export function DsaProfilePage({ id }: { id: string }) {
     setManuallyFailedDocIds(new Set());
     setCheckerVerifiedDocIds(new Set());
     setBackendDocs([]);
+    setOptimisticDeletedDocs([]);
+    setOpenDocActionMenuKey(null);
+    setOtherDocTitle("");
     docsFetchedForDsaRef.current = null;
   }, [dsa?.id]);
+
+  useEffect(() => {
+    setOpenDocActionMenuKey(null);
+  }, [tab, docSubTab]);
+
+  useEffect(() => {
+    if (!openDocActionMenuKey) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        !(event.target instanceof Element) ||
+        !event.target.closest("[data-doc-action-menu]")
+      ) {
+        setOpenDocActionMenuKey(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpenDocActionMenuKey(null);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openDocActionMenuKey]);
 
   useEffect(() => {
     if (dsa?.id) {
@@ -5782,7 +6249,8 @@ export function DsaProfilePage({ id }: { id: string }) {
   );
 
   // Document Operations RBAC:
-  // ONLY Maker can re-upload or upload general missing documents; Maker and AGM can upload/replace visit_report
+  // ONLY Maker can re-upload or upload general missing documents; Maker and AGM can upload/replace visit_report.
+  // All internal workflow roles L1 (Maker) through L7 (HO Credit Head) can upload Other Documents.
   const canMakerReuploadDocs = Boolean(
     isMakerUser &&
     dsa?.operational_status !== "ACTIVE" &&
@@ -5793,6 +6261,50 @@ export function DsaProfilePage({ id }: { id: string }) {
     dsa?.operational_status !== "ACTIVE" &&
     dsa?.onboarding_status !== "REJECTED",
   );
+  const isL2ToL7User = Boolean(
+    !isMakerUser &&
+    isBankUser &&
+    (isCheckerRole ||
+      isSubRegionRole ||
+      isAgmUser ||
+      isDgmRole ||
+      isRegionHeadRole ||
+      isHoOfficerRole ||
+      isHoHeadRole ||
+      isL7User ||
+      isCheckerLevel ||
+      isAdminOrSuperAdmin ||
+      workflowLevelInfo.currentLevel >= 2),
+  );
+  const canUploadOtherDocs = Boolean(
+    (isMakerUser || isL2ToL7User) &&
+    dsa?.operational_status !== "ACTIVE" &&
+    dsa?.onboarding_status !== "REJECTED",
+  );
+
+  const isL2ToL7UploadedOtherDoc = (doc: any): boolean => {
+    if (!doc) return false;
+    const dt = String(doc.document_type || doc.type || "")
+      .toLowerCase()
+      .trim();
+    if (dt !== "other_document" && dt !== "other_documents") return false;
+    const rem = String(doc.remarks || "");
+    return /\b(?:re-)?uploaded by\s+(?:checker|branch checker|sub-region staff|sub-region checker|sub-region head|agm|dgm|deputy general manager|region head|regional head|branch regional head|ho credit officer|credit officer|head office credit officer|ho credit head|credit head|head office credit head|approving authority|national approver|dsa manager|dsa credit|admin|super admin|level\s*[2-7]|l[2-7])\b/i.test(
+      rem,
+    );
+  };
+
+  const getOtherDocsUploaderRoleLabel = (): string => {
+    if (isMakerUser) return "Maker";
+    if (isHoHeadRole || isL7Role) return "HO Credit Head";
+    if (isHoOfficerRole) return "HO Credit Officer";
+    if (isRegionHeadRole) return "Region Head";
+    if (isDgmRole) return "DGM";
+    if (isSubRegionRole || isAgmUser) return "Sub-Region Head";
+    if (isAdminOrSuperAdmin || isL7User) return "Admin";
+    if (isCheckerRole) return "Checker";
+    return currentUser?.role || "Reviewer";
+  };
 
   // Maker AND Checker can verify documents (Task 24).
   const canApproveDocs = Boolean(
@@ -5801,12 +6313,13 @@ export function DsaProfilePage({ id }: { id: string }) {
     dsa?.onboarding_status !== "REJECTED",
   );
 
-  // DD Review Report verification stays Checker-only; system-generated docs cannot be verified manually.
+  // DD Review Report verification stays Checker-only; system-generated & L2-L7 uploaded docs cannot be manually verified.
   const canApproveDoc = (doc: any): boolean =>
     canApproveDocs &&
     !isApplicationFormDocument(doc) &&
     !isCibilReportDocument(doc) &&
     !isEmpanelmentLetterDocument(doc) &&
+    !isL2ToL7UploadedOtherDoc(doc) &&
     (!isDdReviewReportDocument(doc) ||
       isCheckerRole ||
       (isCheckerLevel && !isMakerUser));
@@ -5841,6 +6354,39 @@ export function DsaProfilePage({ id }: { id: string }) {
     }
 
     return doc.status || "Pending";
+  };
+
+  const handleVerifyDocument = async (doc: any) => {
+    if (!dsa?.id) return;
+    const docDisplayTitle = formatDocumentType(doc.document_type, doc);
+    const docKey = String(doc.id ?? doc.document_type ?? doc.type ?? "");
+    setVerifyingDocKey(docKey);
+    try {
+      if (typeof doc.id === "number") {
+        const res = await updateDsaDocumentStatus(dsa.id, {
+          document_id: doc.id,
+          status: "Verified",
+          remarks: `Verified by ${currentUser?.name || "Reviewer"}`,
+        });
+        await fetchDsaDetail(dsa.id);
+        await fetchBackendDocuments(true);
+        if (!res) return;
+      }
+      setManuallyVerifiedDocIds((prev) => new Set([...prev, doc.id]));
+      setCheckerVerifiedDocIds((prev) => new Set([...prev, doc.id]));
+      setManuallyFailedDocIds((prev) => {
+        const next = new Set(prev);
+        next.delete(doc.id);
+        return next;
+      });
+      toast({
+        title: "Document Verified",
+        description: `${docDisplayTitle} has been verified successfully.`,
+        variant: "success",
+      });
+    } finally {
+      setVerifyingDocKey(null);
+    }
   };
 
   // Maker-only document re-upload handler:
@@ -5892,22 +6438,23 @@ export function DsaProfilePage({ id }: { id: string }) {
                 ? availableFinancialYears[1]
                 : availableFinancialYears[0];
         }
-        const existingTitleMatch = doc.remarks
-          ? String(doc.remarks).match(/document title:\s*([^|]+)/i)
-          : null;
-        const preservedTitle = existingTitleMatch?.[1]?.trim();
+        const preservedTitle = extractOtherDocumentTitle(doc) || undefined;
+        const uploaderLabel = getOtherDocsUploaderRoleLabel();
+        const actorName = currentUser?.name || uploaderLabel;
+        const remarkParts = [
+          preservedTitle ? `Document Title: ${preservedTitle}` : null,
+          fy ? `Financial Year: ${fy}` : null,
+          `Re-uploaded by ${uploaderLabel} (${actorName})`,
+        ].filter(Boolean);
         await uploadDsaDocument(dsa.id, {
           file,
           document_type: docType,
+          document_title: preservedTitle,
           owner_name: dsa.name,
           financial_year: fy,
           replace_document_id:
             typeof doc.id === "number" && doc.id < 100000 ? doc.id : undefined,
-          remarks: fy
-            ? `Financial Year: ${fy} | Re-uploaded by Maker (${currentUser?.name || "Maker"})`
-            : preservedTitle
-              ? `Document Title: ${preservedTitle} | Re-uploaded by Maker (${currentUser?.name || "Maker"})`
-              : `Re-uploaded by Maker (${currentUser?.name || "Maker"})`,
+          remarks: remarkParts.join(" | "),
         });
       }
 
@@ -5944,7 +6491,10 @@ export function DsaProfilePage({ id }: { id: string }) {
 
       toast({
         title: "Document Re-uploaded",
-        description: `${formatDocumentType(docType, doc)} replaced successfully. Status is reset to Pending for Checker review.`,
+        description:
+          !isMakerUser && docType === "other_document"
+            ? `${formatDocumentType(docType, doc)} replaced successfully and marked as Verified.`
+            : `${formatDocumentType(docType, doc)} replaced successfully. Status is reset to Pending for Checker review.`,
         variant: "success",
       });
     } catch (err: any) {
@@ -5989,10 +6539,12 @@ export function DsaProfilePage({ id }: { id: string }) {
 
     setIsUploadingOtherDocs(true);
     const trimmedTitle = otherDocTitle.trim();
-    const actorName = currentUser?.name || "Maker";
+    const uploaderRoleLabel = getOtherDocsUploaderRoleLabel();
+    const actorName = currentUser?.name || uploaderRoleLabel;
+    const uploadAttribution = `Uploaded by ${uploaderRoleLabel} (${actorName})`;
     const remarks = trimmedTitle
-      ? `Document Title: ${trimmedTitle} | Uploaded by Maker (${actorName})`
-      : `Uploaded by Maker (${actorName})`;
+      ? `Document Title: ${trimmedTitle} | ${uploadAttribution}`
+      : uploadAttribution;
 
     let uploadedCount = 0;
     const failedFiles: string[] = [];
@@ -6009,6 +6561,7 @@ export function DsaProfilePage({ id }: { id: string }) {
           await adminApi.uploadDsaDocument(dsa.id, {
             file,
             document_type: "other_document",
+            document_title: trimmedTitle || undefined,
             owner_name: dsa.name,
             remarks,
           });
@@ -6034,7 +6587,9 @@ export function DsaProfilePage({ id }: { id: string }) {
             uploadedCount === 1
               ? "Other Document Uploaded"
               : `${uploadedCount} Other Documents Uploaded`,
-          description: `${uploadedCount} supporting document${uploadedCount === 1 ? "" : "s"} uploaded and visible across all approval levels.`,
+          description: isL2ToL7User
+            ? `${uploadedCount} supporting document${uploadedCount === 1 ? "" : "s"} uploaded and marked as Verified.`
+            : `${uploadedCount} supporting document${uploadedCount === 1 ? "" : "s"} uploaded and visible across all approval levels.`,
           variant: "success",
         });
       } else if (uploadedCount > 0) {
@@ -6822,6 +7377,17 @@ export function DsaProfilePage({ id }: { id: string }) {
       missingProfileDocuments.splice(vIdx, 1);
     }
   }
+
+  const allUploadableMissingDocs = buildUploadableMissingDocuments({
+    docChecklist,
+    dsa,
+    docsToCheck: backendDocs.length > 0 ? backendDocs : dsa?.documents || [],
+    optimisticDeletedDocs,
+    canMakerReuploadDocs,
+    canUploadVisitReport,
+    isVisitReportUploaded,
+    availableFinancialYears,
+  });
 
   const totalDocsCount = allDisplayDocs.length;
   const verifiedDocsCount = allDisplayDocs.filter(
@@ -9624,237 +10190,6 @@ export function DsaProfilePage({ id }: { id: string }) {
                       KYC Verification
                     </h3>
                     <div className="flex items-center gap-2">
-                      {canCheckerVerifyKyc && !isAllKycVerified && (
-                        <Button
-                          size="sm"
-                          type="button"
-                          disabled={Object.values(verifyingKyc).some(Boolean)}
-                          onClick={async () => {
-                            if (!dsa) return;
-                            const dsaIdNum = Number(dsa.id);
-                            let hasError = false;
-                            const newVerified: { [key: string]: boolean } = {};
-                            const newFailed: { [key: string]: boolean } = {};
-                            try {
-                              const tasks: {
-                                key: string;
-                                promise: Promise<any>;
-                              }[] = [];
-                              if (dsa.pan && !isPanChecked) {
-                                const isEntity =
-                                  (dsa.dsa_type || "").toUpperCase() ===
-                                    "ENTITY" ||
-                                  (dsa.entity_type || "").toUpperCase() ===
-                                    "ENTITY" ||
-                                  ((dsa.business_type || "").toUpperCase() !==
-                                    "INDIVIDUAL" &&
-                                    (dsa.business_type || "").trim() !== "");
-                                const panCode = isEntity
-                                  ? "PAN_ENTITY"
-                                  : "PAN_ADVANCED_INDIVIDUAL";
-                                tasks.push({
-                                  key: "pan",
-                                  promise: triggerCheckerVerification(
-                                    dsa.id,
-                                    panCode,
-                                    { pan: dsa.pan },
-                                  ),
-                                });
-                              }
-                              if (
-                                dsa.gst_applicable &&
-                                dsa.gst &&
-                                !isGstChecked
-                              ) {
-                                tasks.push({
-                                  key: "gst",
-                                  promise: triggerCheckerVerification(
-                                    dsa.id,
-                                    "GST_BASIC_DETAILS",
-                                    { gstin: dsa.gst, pan: dsa.pan },
-                                  ),
-                                });
-                              }
-                              if (
-                                dsa.account_number &&
-                                dsa.ifsc &&
-                                !isBankChecked
-                              ) {
-                                tasks.push({
-                                  key: "bank",
-                                  promise: (async () => {
-                                    try {
-                                      return await triggerCheckerVerification(
-                                        dsa.id,
-                                        "BANK",
-                                        {
-                                          account_number: dsa.account_number,
-                                          ifsc: dsa.ifsc,
-                                        },
-                                      );
-                                    } catch {
-                                      return adminApi.verifyBankAccount({
-                                        account_number: dsa.account_number,
-                                        ifsc: dsa.ifsc,
-                                        dsa_id: dsaIdNum,
-                                      });
-                                    }
-                                  })(),
-                                });
-                              }
-                              const regNo =
-                                (dsa as any)?.udyam_no ||
-                                (dsa as any)?.udyam_registration_no ||
-                                (dsa.business_license_no &&
-                                /UDYAM-[A-Z]{2}-\d{2}-\d{7}/i.test(
-                                  dsa.business_license_no,
-                                )
-                                  ? dsa.business_license_no
-                                  : "");
-                              if (regNo && !isUdyamChecked) {
-                                tasks.push({
-                                  key: "udyam",
-                                  promise: triggerCheckerVerification(
-                                    dsa.id,
-                                    "UDYAM",
-                                    { registration_number: regNo },
-                                  ),
-                                });
-                              }
-                              if (
-                                !isMakerUser &&
-                                (canCheckerVerifyKyc ||
-                                  isCheckerUserOrLevel ||
-                                  isCheckerRole)
-                              ) {
-                                const isEntity =
-                                  (dsa.dsa_type || "").toUpperCase() ===
-                                    "ENTITY" ||
-                                  (dsa.entity_type || "").toUpperCase() ===
-                                    "ENTITY" ||
-                                  ((dsa.business_type || "").toUpperCase() !==
-                                    "INDIVIDUAL" &&
-                                    (dsa.business_type || "").trim() !== "");
-                                const isProprietorship =
-                                  isProprietorshipDsa(dsa);
-                                const cibilCode =
-                                  isEntity && !isProprietorship
-                                    ? "CIBIL_COMMERCIAL"
-                                    : "CIBIL_CONSUMER";
-                                if (!isCibilChecked) {
-                                  tasks.push({
-                                    key: "cibil",
-                                    promise: triggerCheckerVerification(
-                                      dsa.id,
-                                      cibilCode,
-                                      {
-                                        pan: dsa.pan,
-                                        entity_name:
-                                          dsa.entity_name || dsa.name,
-                                      },
-                                    ),
-                                  });
-                                }
-                                if (!isAmlChecked) {
-                                  tasks.push({
-                                    key: "aml",
-                                    promise: triggerCheckerVerification(
-                                      dsa.id,
-                                      "AML_COMPASS",
-                                      { name: dsa.name, pan: dsa.pan },
-                                    ),
-                                  });
-                                }
-                              }
-
-                              if (tasks.length === 0) return;
-                              const runningVerifs: { [key: string]: boolean } =
-                                {};
-                              tasks.forEach((t) => {
-                                runningVerifs[t.key] = true;
-                              });
-                              setVerifyingKyc(runningVerifs);
-
-                              const results = await Promise.allSettled(
-                                tasks.map((t) => t.promise),
-                              );
-
-                              results.forEach((res, idx) => {
-                                const key = tasks[idx].key;
-                                if (
-                                  res.status === "fulfilled" &&
-                                  res.value &&
-                                  res.value.success !== false &&
-                                  res.value.is_success !== false
-                                ) {
-                                  newVerified[key] = true;
-                                  newFailed[key] = false;
-                                  if (key === "cibil" || key === "aml") {
-                                    setCheckerKycAttempted(key as any, true);
-                                    setCheckerKycAttemptedState((prev) => ({
-                                      ...prev,
-                                      [key]: true,
-                                    }));
-                                  }
-                                } else {
-                                  hasError = true;
-                                  newVerified[key] = false;
-                                  newFailed[key] = true;
-                                }
-                              });
-
-                              setVerifiedKyc((prev) => ({
-                                ...prev,
-                                ...newVerified,
-                              }));
-                              setFailedKyc((prev) => ({
-                                ...prev,
-                                ...newFailed,
-                              }));
-                              await loadKycHistory(dsa.id);
-                              await fetchDsaDetail(dsa.id);
-
-                              if (hasError) {
-                                toast({
-                                  title: "Some KYC Checks Incomplete",
-                                  description:
-                                    "One or more verification steps returned errors or require manual review.",
-                                  variant: "warning",
-                                });
-                              } else {
-                                toast({
-                                  title: "All KYC Checks Verified",
-                                  description:
-                                    "PAN, GSTIN, Bank BAV, Udyam MSME, CIBIL, and AML checks executed successfully via API gateways.",
-                                  variant: "success",
-                                });
-                              }
-                            } catch {
-                              toast({
-                                title: "Verification Error",
-                                description:
-                                  "Failed to execute one or more KYC verification steps.",
-                                variant: "destructive",
-                              });
-                            } finally {
-                              setVerifyingKyc({});
-                            }
-                          }}
-                          className="text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center gap-1.5 h-auto py-1 px-3 shadow-sm"
-                        >
-                          {Object.values(verifyingKyc).some(Boolean) ? (
-                            <>
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              Checking All...
-                            </>
-                          ) : (
-                            <>
-                              <ShieldCheck className="h-3.5 w-3.5" />
-                              Check All KYC
-                            </>
-                          )}
-                        </Button>
-                      )}
                       <StatusBadge status={getDsaDisplayStatus(dsa)} />
                     </div>
                   </div>
@@ -10919,10 +11254,8 @@ export function DsaProfilePage({ id }: { id: string }) {
                     (docSubTab === "all" || getDocumentCategory(d) === docSubTab) &&
                     !isCibilReportDocument(d),
                 );
-                const uploadableMissingDocs = categoryMissingDocs.filter(
-                  (d) =>
-                    canMakerReuploadDocs ||
-                    (canUploadVisitReport && isVisitReportDocument(d)),
+                const uploadableMissingDocs = allUploadableMissingDocs.filter(
+                  (d) => docSubTab === "all" || getDocumentCategory(d) === docSubTab,
                 );
                 const readonlyMissingDocs = categoryMissingDocs.filter(
                   (d) =>
@@ -10947,15 +11280,30 @@ export function DsaProfilePage({ id }: { id: string }) {
                   (d) => getDocumentCategory(d) === "other",
                 ).length;
 
-                const getCatActionableMissingCount = (catId: string) =>
-                  missingProfileDocuments.filter(
+                const getCatActionableMissingCount = (catId: string) => {
+                  const mandatoryItems = missingProfileDocuments.filter(
                     (d) =>
                       (catId === "all"
                         ? !isCibilReportDocument(d)
                         : getDocumentCategory(d) === catId) &&
                       (canMakerReuploadDocs ||
                         (canUploadVisitReport && isVisitReportDocument(d))),
+                  );
+                  const mandatoryTypes = new Set(
+                    mandatoryItems.map((d) =>
+                      String(d.document_type || "").toLowerCase(),
+                    ),
+                  );
+                  const extraDeleted = allUploadableMissingDocs.filter(
+                    (d) =>
+                      d.isDeleted &&
+                      (catId === "all" || getDocumentCategory(d) === catId) &&
+                      !mandatoryTypes.has(
+                        String(d.document_type || "").toLowerCase(),
+                      ),
                   ).length;
+                  return mandatoryItems.length + extraDeleted;
+                };
 
                 const allMissingCount = getCatActionableMissingCount("all");
                 const kycMissingCount = getCatActionableMissingCount("kyc");
@@ -10975,7 +11323,7 @@ export function DsaProfilePage({ id }: { id: string }) {
                   <div data-tour="maker-documents-section" className="space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       {/* Sub-Category Toggle Navigation */}
-                      <div className="flex flex-wrap items-center gap-2 p-1.5 bg-slate-100/90 rounded-lg border border-slate-200/80">
+                      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-lg border border-slate-200">
                         {categoryConfigs.map((cat) => {
                           const isActive = docSubTab === cat.id;
                           const Icon = cat.icon;
@@ -11013,14 +11361,14 @@ export function DsaProfilePage({ id }: { id: string }) {
                               className={cn(
                                 "flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all",
                                 isActive
-                                  ? "bg-white text-slate-950 shadow-xs border border-slate-200/80"
-                                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60",
+                                  ? "bg-blue-600 text-white shadow-xs"
+                                  : "text-slate-600 hover:text-slate-900 hover:bg-white/80",
                               )}
                             >
                               <Icon
                                 className={cn(
                                   "h-3.5 w-3.5",
-                                  isActive ? "text-blue-600" : "text-slate-400",
+                                  isActive ? "text-white" : "text-slate-400",
                                 )}
                               />
                               <span>{cat.label}</span>
@@ -11029,16 +11377,26 @@ export function DsaProfilePage({ id }: { id: string }) {
                                   className="relative flex h-1.5 w-1.5 shrink-0"
                                   title="Pending items in this section"
                                 >
-                                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-60" />
-                                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#0095da]" />
+                                  <span
+                                    className={cn(
+                                      "animate-ping absolute inline-flex h-full w-full rounded-full opacity-60",
+                                      isActive ? "bg-white" : "bg-sky-400",
+                                    )}
+                                  />
+                                  <span
+                                    className={cn(
+                                      "relative inline-flex rounded-full h-1.5 w-1.5",
+                                      isActive ? "bg-white" : "bg-[#0095da]",
+                                    )}
+                                  />
                                 </span>
                               ) : null}
                               <span
                                 className={cn(
                                   "inline-flex items-center justify-center px-1.5 py-0.2 rounded-full text-[10px] font-bold min-w-4 text-center",
                                   isActive
-                                    ? "bg-slate-100 text-slate-800"
-                                    : "bg-slate-200/80 text-slate-500",
+                                    ? "bg-white/25 text-white"
+                                    : "bg-slate-200/80 text-slate-600",
                                 )}
                               >
                                 {uploadedCount}
@@ -11048,7 +11406,7 @@ export function DsaProfilePage({ id }: { id: string }) {
                                   className={cn(
                                     "inline-flex items-center justify-center px-1.5 py-0.2 rounded text-[10px] font-bold",
                                     isActive
-                                      ? "bg-amber-100 text-amber-900 border border-amber-300"
+                                      ? "bg-amber-100 text-amber-900 border border-amber-200"
                                       : "bg-amber-50 text-amber-800 border border-amber-200/70",
                                   )}
                                   title={`${missingCount} missing document(s)`}
@@ -11060,97 +11418,10 @@ export function DsaProfilePage({ id }: { id: string }) {
                           );
                         })}
                       </div>
-
-                      {canApproveDocs && hasUnverifiedApplicantDocs && (
-                        <div className="flex flex-col items-start sm:items-end gap-1">
-                          <Button
-                            data-tour="maker-mass-verify-btn"
-                            size="sm"
-                            type="button"
-                            disabled={!isVisitReportUploaded}
-                            title={
-                              !isVisitReportUploaded
-                                ? "Upload the Physical Visit Report before bulk verify"
-                                : undefined
-                            }
-                            onClick={async () => {
-                              const toVerify = applicantReviewDocs.filter(
-                                (d: any) =>
-                                  getEffectiveDocStatus(d) !== "Verified",
-                              );
-                              const succeededIds: Array<number | string> = [];
-                              let failedCount = 0;
-
-                              await Promise.all(
-                                toVerify.map(async (doc: any) => {
-                                  if (typeof doc.id === "number") {
-                                    try {
-                                      const res = await updateDsaDocumentStatus(dsa.id, {
-                                        document_id: doc.id,
-                                        status: "Verified",
-                                        remarks: `Bulk verified by ${currentUser?.name || "Reviewer"}`,
-                                      });
-                                      if (res) {
-                                        succeededIds.push(doc.id);
-                                      } else {
-                                        failedCount++;
-                                      }
-                                    } catch {
-                                      failedCount++;
-                                    }
-                                  } else if (doc.id !== undefined && doc.id !== null) {
-                                    succeededIds.push(doc.id);
-                                  }
-                                }),
-                              );
-                              if (succeededIds.length > 0) {
-                                setManuallyVerifiedDocIds(
-                                  (prev) => new Set([...prev, ...succeededIds]),
-                                );
-                                setCheckerVerifiedDocIds(
-                                  (prev) => new Set([...prev, ...succeededIds]),
-                                );
-                                setManuallyFailedDocIds((prev) => {
-                                  const next = new Set(prev);
-                                  succeededIds.forEach((id: any) =>
-                                    next.delete(id),
-                                  );
-                                  return next;
-                                });
-                              }
-                              await fetchBackendDocuments(true);
-                              await fetchDsaDetail(dsa.id);
-                              if (failedCount > 0) {
-                                toast({
-                                  title: "Partial Verification Only",
-                                  description: `${failedCount} document(s) could not be verified. Please verify them individually and ensure all pending documents are Checked.`,
-                                  variant: "warning",
-                                });
-                              } else {
-                                toast({
-                                  title: "All Partner Documents Verified",
-                                  description: `All ${applicantReviewDocs.length} partner documents have been verified.`,
-                                  variant: "success",
-                                });
-                              }
-                            }}
-                            className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 h-auto py-1.5 px-3 shadow-sm self-start sm:self-auto"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            Verify All Documents ({applicantReviewDocs.length})
-                          </Button>
-                          {!isVisitReportUploaded && (
-                            <span className="text-[11px] font-medium text-amber-700">
-                              Upload the Physical Visit Report to enable bulk
-                              verify.
-                            </span>
-                          )}
-                        </div>
-                      )}
                     </div>
 
-                    {/* Upload Multiple Other Documents (Maker only, Other Documents subtab) */}
-                    {docSubTab === "other" && canMakerReuploadDocs && (
+                    {/* Upload Multiple Other Documents (All L1-L7 workflow users, Other Documents subtab) */}
+                    {docSubTab === "other" && canUploadOtherDocs && (
                       <div className="rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-white p-4 shadow-2xs">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="space-y-1">
@@ -11164,7 +11435,9 @@ export function DsaProfilePage({ id }: { id: string }) {
                               </span>
                             </div>
                             <p className="text-xs text-slate-500">
-                              Select one or multiple supporting files (.pdf, .jpg, .jpeg, .png · Max 10MB each).
+                              {isL2ToL7User
+                                ? "Select one or multiple supporting files (.pdf, .jpg, .jpeg, .png · Max 10MB each). Uploaded documents are automatically marked as Verified."
+                                : "Select one or multiple supporting files (.pdf, .jpg, .jpeg, .png · Max 10MB each)."}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -11172,10 +11445,10 @@ export function DsaProfilePage({ id }: { id: string }) {
                               type="text"
                               value={otherDocTitle}
                               onChange={(e) => setOtherDocTitle(e.target.value)}
-                              placeholder="Document title (optional)"
+                              placeholder="Document name / title (e.g. NOC Letter)"
                               disabled={isUploadingOtherDocs}
-                              maxLength={100}
-                              className="text-xs px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 w-48"
+                              maxLength={191}
+                              className="text-xs px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 w-56"
                             />
                             <input
                               id={`maker-other-docs-input-${dsa.id}`}
@@ -11218,9 +11491,19 @@ export function DsaProfilePage({ id }: { id: string }) {
                       </div>
                     )}
 
-                    {/* Uploaded Documents Grid */}
-                    <div className="grid gap-4 lg:grid-cols-2">
-                      {categoryUploadedDocs.map((doc) => {
+                    {/* Uploaded Documents Horizontal List */}
+                    <div className="space-y-2">
+                      {categoryUploadedDocs.length > 0 && (
+                        <div className="hidden lg:grid lg:grid-cols-[40px_minmax(0,1.5fr)_minmax(0,1.15fr)_86px_112px_108px] items-center gap-3 px-4 py-2 rounded-lg border border-slate-200 bg-slate-50/90 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          <span>Sq.</span>
+                          <span>Document Name</span>
+                          <span>File Name</span>
+                          <span>Date</span>
+                          <span>Status</span>
+                          <span className="text-right">Actions</span>
+                        </div>
+                      )}
+                      {categoryUploadedDocs.map((doc, docIdx) => {
                         const effectiveStatus = getEffectiveDocStatus(doc);
                         const isDocViewed = viewedDocIds.has(doc.id);
                         const isVisitReport = isVisitReportDocument(doc);
@@ -11236,6 +11519,26 @@ export function DsaProfilePage({ id }: { id: string }) {
                           canVerifyCurrentDoc &&
                           effectiveStatus !== "Verified" &&
                           effectiveStatus !== "Failed";
+                        const isHigherUploadedOtherDoc =
+                          isL2ToL7UploadedOtherDoc(doc);
+                        const canModifyOtherDocAsL2ToL7 =
+                          isHigherUploadedOtherDoc &&
+                          canUploadOtherDocs &&
+                          isL2ToL7User;
+                        const canReuploadCurrentDoc =
+                          ((canMakerReuploadDocs &&
+                            !isHigherUploadedOtherDoc) ||
+                            canModifyOtherDocAsL2ToL7 ||
+                            (isVisitReport && canUploadVisitReport)) &&
+                          !isViewOnlyDoc &&
+                          !isDdReport;
+                        const canDeleteCurrentDoc =
+                          ((canMakerReuploadDocs &&
+                            !isHigherUploadedOtherDoc) ||
+                            canModifyOtherDocAsL2ToL7) &&
+                          !isViewOnlyDoc &&
+                          !isDdReport &&
+                          typeof doc.id === "number";
                         const docType = doc.document_type || doc.type;
                         const isCurrentlyReuploading =
                           reuploadingDocType === String(doc.id ?? docType);
@@ -11245,221 +11548,377 @@ export function DsaProfilePage({ id }: { id: string }) {
                             /financial year:\s*([^|]+)/i
                               .exec(doc.remarks)?.[1]
                               ?.trim());
+                        const seqLabel = String(docIdx + 1).padStart(2, "0");
+                        const formattedDate = doc.uploaded_at
+                          ? formatDate(doc.uploaded_at)
+                          : "—";
+                        const docDisplayTitle = formatDocumentType(
+                          doc.document_type,
+                          doc,
+                        );
+                        const docActionKey = String(
+                          doc.id ?? `${docType}-${docIdx}`,
+                        );
+                        const reuploadInputId = `reupload-doc-${doc.id || `${docType}-${docIdx}`}`;
+                        const isActionMenuOpen =
+                          openDocActionMenuKey === docActionKey;
+                        const openUpward =
+                          categoryUploadedDocs.length > 3 &&
+                          docIdx >= categoryUploadedDocs.length - 2;
 
                         return (
                           <div
-                            className="rounded-lg border border-slate-200 p-4 transition-all hover:border-slate-300"
+                            className={cn(
+                              "relative rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 sm:px-4 transition-all hover:border-slate-300 hover:shadow-2xs flex items-center justify-between gap-2.5 lg:grid lg:grid-cols-[40px_minmax(0,1.5fr)_minmax(0,1.15fr)_86px_112px_108px] lg:items-center lg:gap-3 lg:min-h-[48px]",
+                              isActionMenuOpen &&
+                                "z-30 border-slate-300 shadow-xs",
+                            )}
                             key={doc.id}
                           >
-                            <div className="flex flex-col gap-2 w-full">
-                              <div className="flex items-center justify-between">
-                                <div>
-                                  <div className="flex items-center gap-2">
-                                    <p className="font-semibold text-slate-950">
-                                      {formatDocumentType(
-                                        doc.document_type,
-                                        doc,
-                                      )}
+                            {/* Desktop lg Sq. */}
+                            <div className="hidden lg:flex items-center">
+                              <span className="inline-flex h-6 w-7 items-center justify-center rounded-md bg-slate-100 text-[11px] font-bold text-slate-600 tabular-nums">
+                                {seqLabel}
+                              </span>
+                            </div>
+
+                            {/* Compact (< lg): Sq + Doc Name + compact meta / Desktop lg: grid cells */}
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1 lg:contents">
+                              <span className="lg:hidden inline-flex h-6 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-[11px] font-bold text-slate-600 tabular-nums">
+                                {seqLabel}
+                              </span>
+                              <div className="min-w-0 flex-1 lg:contents">
+                                {/* Doc Name (always single line) */}
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 min-w-0 flex-nowrap">
+                                    <p
+                                      className="text-sm font-semibold text-slate-950 truncate leading-5"
+                                      title={docDisplayTitle}
+                                    >
+                                      {docDisplayTitle}
                                     </p>
                                     {isItrDocument(doc) && docFy && (
-                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 shrink-0 leading-none">
                                         FY {docFy}
                                       </span>
                                     )}
                                   </div>
-                                  <p className="text-sm text-slate-500">
-                                    {doc.file_name}{" "}
-                                    {doc.size ? `· ${doc.size}` : ""}
+                                  <p
+                                    className="lg:hidden text-[11px] text-slate-500 truncate mt-0.5 tabular-nums"
+                                    title={doc.file_name || ""}
+                                  >
+                                    <span className="font-mono">
+                                      {doc.file_name || "—"}
+                                    </span>
+                                    {" · "}
+                                    {formattedDate}
                                   </p>
                                 </div>
-                                <div className="flex flex-col items-end gap-1">
-                                  <StatusBadge
-                                    status={
-                                      isViewOnlyDoc
-                                        ? "Generated"
-                                        : getDocDisplayStatus(effectiveStatus)
-                                    }
-                                  />
-                                  {canMakerReuploadDocs &&
-                                    !isViewOnlyDoc &&
-                                    !isDdReport &&
-                                    typeof doc.id === "number" && (
 
-                                      <button
-                                        type="button"
-                                        title="Delete this document"
-                                        className="text-[10px] font-medium text-rose-500 hover:text-rose-700 hover:underline leading-none mt-0.5"
-                                        onClick={async () => {
-                                          if (
-                                            !window.confirm(
-                                              `Delete "${formatDocumentType(doc.document_type, doc)}"? This cannot be undone.`,
-                                            )
-                                          )
-                                            return;
-                                          await deleteDsaDocument(dsa.id, {
-                                            document_id: doc.id,
-                                          });
-                                          await fetchBackendDocuments(true);
-                                          await fetchDsaDetail(dsa.id);
-                                          adminApi
-                                            .getDsaDocumentChecklist(dsa.id)
-                                            .then((res: any) =>
-                                              setDocChecklist(res?.data ?? res),
-                                            )
-                                            .catch(() => {});
-                                        }}
-                                      >
-                                        Delete
-                                      </button>
-                                    )}
+                                {/* Desktop lg File Name */}
+                                <div className="hidden lg:block min-w-0">
+                                  <p
+                                    className="text-xs text-slate-600 truncate font-mono"
+                                    title={doc.file_name || ""}
+                                  >
+                                    {doc.file_name || "—"}
+                                  </p>
+                                </div>
+
+                                {/* Desktop lg Date */}
+                                <div className="hidden lg:block text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                                  {formattedDate}
                                 </div>
                               </div>
-                              <div className="flex items-center justify-between pt-2 border-t border-slate-100 mt-2">
-                                <div>
-                                  {isPendingVerification ? (
-                                    !isDocViewed ? (
-                                      <span className="text-[11px] font-medium text-amber-600 flex items-center gap-1.5">
-                                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                                        View document
-                                      </span>
-                                    ) : (
-                                      <span className="text-[11px] font-medium text-emerald-600 flex items-center gap-1">
-                                        <Check className="h-3 w-3 text-emerald-600" />
-                                        Viewed · Ready to verify
-                                      </span>
-                                    )
-                                  ) : (
-                                    <span className="text-xs text-slate-400">
-                                      {doc.uploaded_at
-                                        ? formatDate(doc.uploaded_at)
-                                        : ""}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-2">
+                            </div>
+
+                            {/* Status + 3-dots Actions */}
+                            <div className="flex items-center justify-end gap-2 shrink-0 lg:contents">
+                              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                                {isViewOnlyDoc ? (
+                                  <Badge tone="blue">Generated</Badge>
+                                ) : effectiveStatus === "Verified" ? (
+                                  <Badge tone="green">
+                                    {getDocDisplayStatus(effectiveStatus)}
+                                  </Badge>
+                                ) : effectiveStatus === "Failed" ? (
+                                  <Badge tone="rose">Failed</Badge>
+                                ) : isPendingVerification && canVerifyCurrentDoc ? (
                                   <Button
-                                    onClick={() => openDocPreview(doc)}
+                                    onClick={() => handleVerifyDocument(doc)}
                                     disabled={
-                                      loadingPreviewDocId ===
-                                      (doc.id || "dd_report")
+                                      verifyingDocKey ===
+                                      String(doc.id ?? docType)
                                     }
                                     size="sm"
                                     type="button"
-                                    variant="outline"
-                                    className="text-xs px-2.5 py-0.5 h-auto flex items-center gap-1 text-slate-700 hover:bg-slate-50 border-slate-300"
+                                    className="font-semibold text-xs px-2.5 h-7 bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition-all"
+                                    title={
+                                      !isDocViewed
+                                        ? "You must view the document before verifying"
+                                        : "Verify this document"
+                                    }
                                   >
-                                    {loadingPreviewDocId ===
-                                    (doc.id || "dd_report") ? (
-                                      <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />
+                                    {verifyingDocKey ===
+                                    String(doc.id ?? docType) ? (
+                                      <Loader2 className="h-3 w-3 animate-spin mr-1" />
                                     ) : (
-                                      <Eye className="h-3.5 w-3.5 text-slate-500" />
+                                      <Check className="h-3 w-3 mr-1" />
                                     )}
-                                    View
+                                    {verifyingDocKey ===
+                                    String(doc.id ?? docType)
+                                      ? "Verifying..."
+                                      : "Verify"}
                                   </Button>
-                                  {(canMakerReuploadDocs ||
-                                    (isVisitReport && canUploadVisitReport)) &&
-                                    !isViewOnlyDoc &&
-                                    !isDdReport && (
-                                      <>
-                                        <input
-                                          accept={
-                                            isPhotographDocument(doc)
-                                              ? ".png,.jpeg,.jpg"
-                                              : ".jpg,.jpeg,.png,.pdf"
-                                          }
-                                          className="sr-only"
-                                          id={`reupload-doc-${doc.id || docType}`}
-                                          type="file"
-                                          disabled={isCurrentlyReuploading}
-                                          onChange={async (e) => {
-                                            const target = e.currentTarget;
-                                            const file = target.files?.[0];
-                                            if (file) {
-                                              target.value = "";
-                                              await handleMakerReupload(
-                                                doc,
-                                                file,
-                                              );
-                                            }
-                                          }}
-                                        />
-                                        <label
-                                          htmlFor={`reupload-doc-${doc.id || docType}`}
-                                          className={cn(
-                                            "inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 cursor-pointer font-medium shadow-2xs transition-colors",
-                                            isCurrentlyReuploading &&
-                                              "opacity-60 pointer-events-none",
-                                          )}
-                                          title="Upload a new document to replace the current one"
-                                        >
-                                          {isCurrentlyReuploading ? (
-                                            <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
-                                          ) : (
-                                            <UploadCloud className="h-3 w-3 text-blue-600" />
-                                          )}
+                                ) : (
+                                  <Badge
+                                    tone="amber"
+                                    className="border-amber-200 bg-amber-50 text-amber-800"
+                                  >
+                                    Not Verified
+                                  </Badge>
+                                )}
+                                {isPendingVerification && !isDocViewed && (
+                                  <span
+                                    className="inline-block w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0"
+                                    title="View document before verifying"
+                                  />
+                                )}
+                              </div>
+
+                              {/* Actions: View + 3-dot Menu */}
+                              <div
+                                className="relative flex items-center justify-end gap-1.5 shrink-0"
+                                data-doc-action-menu
+                              >
+                                <Button
+                                  onClick={() => openDocPreview(doc)}
+                                  disabled={
+                                    loadingPreviewDocId ===
+                                    (doc.id || "dd_report")
+                                  }
+                                  size="sm"
+                                  type="button"
+                                  variant="outline"
+                                  className="text-xs px-2.5 h-7 flex items-center gap-1 text-slate-700 hover:bg-slate-50 border-slate-300 shrink-0"
+                                >
+                                  {loadingPreviewDocId ===
+                                  (doc.id || "dd_report") ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />
+                                  ) : (
+                                    <Eye className="h-3.5 w-3.5 text-slate-500" />
+                                  )}
+                                  <span>View</span>
+                                </Button>
+                                {canReuploadCurrentDoc && (
+                                  <input
+                                    accept={
+                                      isPhotographDocument(doc)
+                                        ? ".png,.jpeg,.jpg"
+                                        : ".jpg,.jpeg,.png,.pdf"
+                                    }
+                                    className="sr-only"
+                                    id={reuploadInputId}
+                                    type="file"
+                                    disabled={isCurrentlyReuploading}
+                                    onChange={async (e) => {
+                                      const target = e.currentTarget;
+                                      const file = target.files?.[0];
+                                      if (file) {
+                                        target.value = "";
+                                        await handleMakerReupload(doc, file);
+                                      }
+                                    }}
+                                  />
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label={`Actions for ${docDisplayTitle}`}
+                                  aria-haspopup="menu"
+                                  aria-expanded={isActionMenuOpen}
+                                  title="Document actions"
+                                  onClick={() =>
+                                    setOpenDocActionMenuKey((prev) =>
+                                      prev === docActionKey
+                                        ? null
+                                        : docActionKey,
+                                    )
+                                  }
+                                  className={cn(
+                                    "inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors",
+                                    isActionMenuOpen
+                                      ? "border-blue-300 bg-blue-50 text-blue-700"
+                                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 hover:border-slate-300",
+                                  )}
+                                >
+                                  {isCurrentlyReuploading ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <MoreVertical className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                                {isActionMenuOpen && (
+                                  <div
+                                    role="menu"
+                                    className={cn(
+                                      "absolute right-0 w-44 rounded-lg border border-slate-200 bg-white py-1 shadow-lg ring-1 ring-slate-950/5 z-40",
+                                      openUpward
+                                        ? "bottom-full mb-1.5"
+                                        : "top-full mt-1.5",
+                                    )}
+                                  >
+                                    <button
+                                      role="menuitem"
+                                      type="button"
+                                      disabled={
+                                        loadingPreviewDocId ===
+                                        (doc.id || "dd_report")
+                                      }
+                                      onClick={() => {
+                                        setOpenDocActionMenuKey(null);
+                                        openDocPreview(doc);
+                                      }}
+                                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                    >
+                                      {loadingPreviewDocId ===
+                                      (doc.id || "dd_report") ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500 shrink-0" />
+                                      ) : (
+                                        <Eye className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                                      )}
+                                      <span>View</span>
+                                    </button>
+                                    {canReuploadCurrentDoc && (
+                                      <button
+                                        role="menuitem"
+                                        type="button"
+                                        disabled={isCurrentlyReuploading}
+                                        onClick={() => {
+                                          setOpenDocActionMenuKey(null);
+                                          document
+                                            .getElementById(reuploadInputId)
+                                            ?.click();
+                                        }}
+                                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-blue-700 hover:bg-blue-50/70 disabled:opacity-50"
+                                      >
+                                        {isCurrentlyReuploading ? (
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600 shrink-0" />
+                                        ) : (
+                                          <UploadCloud className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                                        )}
+                                        <span>
                                           {isCurrentlyReuploading
                                             ? "Replacing..."
                                             : "Re-upload"}
-                                        </label>
+                                        </span>
+                                      </button>
+                                    )}
+                                    {isPendingVerification &&
+                                      canVerifyCurrentDoc && (
+                                        <button
+                                          role="menuitem"
+                                          type="button"
+                                          disabled={
+                                            verifyingDocKey ===
+                                            String(doc.id ?? docType)
+                                          }
+                                          title={
+                                            !isDocViewed
+                                              ? "You must view the document before verifying"
+                                              : "Verify this document"
+                                          }
+                                          onClick={async () => {
+                                            setOpenDocActionMenuKey(null);
+                                            await handleVerifyDocument(doc);
+                                          }}
+                                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50/70 disabled:opacity-50"
+                                        >
+                                          <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                          <span>Verify</span>
+                                          {!isDocViewed && (
+                                            <span className="ml-auto text-[10px] font-medium text-amber-600">
+                                              View first
+                                            </span>
+                                          )}
+                                        </button>
+                                      )}
+                                    {canDeleteCurrentDoc && (
+                                      <>
+                                        <div className="my-1 border-t border-slate-100" />
+                                        <button
+                                          role="menuitem"
+                                          type="button"
+                                          onClick={async () => {
+                                            setOpenDocActionMenuKey(null);
+                                            if (
+                                              !window.confirm(
+                                                `Delete "${docDisplayTitle}"? This cannot be undone.`,
+                                              )
+                                            )
+                                              return;
+                                            const deletedRes =
+                                              await deleteDsaDocument(dsa.id, {
+                                                document_id: doc.id,
+                                              });
+                                            if (deletedRes !== null) {
+                                              setOptimisticDeletedDocs(
+                                                (prev) => [
+                                                  ...prev.filter(
+                                                    (item) =>
+                                                      item.id !== doc.id,
+                                                  ),
+                                                  {
+                                                    id: doc.id,
+                                                    document_type: docType,
+                                                    document_title:
+                                                      extractOtherDocumentTitle(
+                                                        doc,
+                                                      ) || undefined,
+                                                    file_name:
+                                                      doc.file_name ||
+                                                      undefined,
+                                                    financial_year:
+                                                      docFy || undefined,
+                                                    is_required: false,
+                                                    staff_only: isVisitReport,
+                                                  },
+                                                ],
+                                              );
+                                              await Promise.all([
+                                                fetchBackendDocuments(true),
+                                                fetchDsaDetail(dsa.id),
+                                                adminApi
+                                                  .getDsaDocumentChecklist(
+                                                    dsa.id,
+                                                  )
+                                                  .then((res: any) => {
+                                                    setDocChecklist(
+                                                      res?.data ?? res,
+                                                    );
+                                                    setOptimisticDeletedDocs(
+                                                      [],
+                                                    );
+                                                  })
+                                                  .catch(() => {}),
+                                              ]);
+                                            }
+                                          }}
+                                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-rose-600 hover:bg-rose-50/70"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5 text-rose-600 shrink-0" />
+                                          <span>Delete</span>
+                                        </button>
                                       </>
                                     )}
-                                  {isPendingVerification &&
-                                  canVerifyCurrentDoc ? (
-                                    <Button
-                                      onClick={async () => {
-                                        if (typeof doc.id === "number") {
-                                          const res = await updateDsaDocumentStatus(
-                                            dsa.id,
-                                            {
-                                              document_id: doc.id,
-                                              status: "Verified",
-                                              remarks: `Verified by ${currentUser?.name || "Reviewer"}`,
-                                            },
-                                          );
-                                          await fetchDsaDetail(dsa.id);
-                                          await fetchBackendDocuments(true);
-                                          if (!res) return;
-                                        }
-                                        setManuallyVerifiedDocIds(
-                                          (prev) => new Set([...prev, doc.id]),
-                                        );
-                                        setCheckerVerifiedDocIds(
-                                          (prev) => new Set([...prev, doc.id]),
-                                        );
-                                        setManuallyFailedDocIds((prev) => {
-                                          const next = new Set(prev);
-                                          next.delete(doc.id);
-                                          return next;
-                                        });
-                                        toast({
-                                          title: "Document Verified",
-                                          description: `${formatDocumentType(doc.document_type, doc)} has been verified successfully.`,
-                                          variant: "success",
-                                        });
-                                      }}
-                                      size="sm"
-                                      type="button"
-                                      className={cn(
-                                        "font-semibold text-xs px-2.5 py-0.5 h-auto transition-all",
-                                           "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
-                                      )}
-                                      title={
-                                        !isDocViewed
-                                          ? "You must view the document before verifying"
-                                          : "Verify this document"
-                                      }
-                                    >
-                                      Verify
-                                    </Button>
-                                  ) : null}
-                                </div>
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </div>
                         );
                       })}
                       {categoryUploadedDocs.length === 0 ? (
-                        <div className="col-span-full py-8 text-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50">
+                        <div className="py-8 text-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50">
                           <p className="text-sm font-medium text-slate-500">
                             {docSubTab === "all"
                               ? "No documents uploaded for this partner."
@@ -11680,49 +12139,64 @@ export function DsaProfilePage({ id }: { id: string }) {
                         <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
                           Upload Missing Documents
                         </h4>
-                        <div className="grid gap-4 lg:grid-cols-2">
-                          {uploadableMissingDocs.map((document) => {
-                            const inputId = `profile-doc-${dsa.id}-${document.document_type}`;
+                        <div className="space-y-2">
+                          {uploadableMissingDocs.map((document, missingIdx) => {
+                            const inputId = `profile-doc-${dsa.id}-${document.slotKey}`;
                             const isStaffOnly = Boolean(document.staff_only);
+                            const seqLabel = String(missingIdx + 1).padStart(2, "0");
 
                             return (
                               <div
                                 className={cn(
-                                  "rounded-lg border border-dashed p-4 flex items-center justify-between",
+                                  "rounded-lg border border-dashed px-3.5 py-2.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5",
                                   isStaffOnly
                                     ? "border-amber-200 bg-amber-50/60"
-                                    : "border-sky-100 bg-sky-50/50",
+                                    : document.isDeleted
+                                      ? "border-rose-200 bg-rose-50/40"
+                                      : "border-sky-200 bg-sky-50/50",
                                 )}
-                                key={document.document_type}
+                                key={document.slotKey}
                               >
-                                <div>
-                                  <div className="flex items-center gap-2">
-                                    <p className="font-semibold text-slate-800 text-sm">
-                                      {document.display_name}
-                                    </p>
-                                    {isStaffOnly ? (
-                                      <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                                        Bank Staff Only
+                                <div className="flex items-start gap-2.5 min-w-0">
+                                  <span className="inline-flex h-6 w-7 shrink-0 items-center justify-center rounded-md bg-white/80 border border-slate-200 text-[11px] font-bold text-slate-600 tabular-nums mt-0.5">
+                                    {seqLabel}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <p className="font-semibold text-slate-800 text-sm leading-snug">
+                                        {document.display_name}
+                                      </p>
+                                      {isStaffOnly ? (
+                                        <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                          Bank Staff Only
+                                        </span>
+                                      ) : document.isDeleted ? (
+                                        <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-200">
+                                          Deleted
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                    <p
+                                      className={cn(
+                                        "text-xs mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5",
+                                        isStaffOnly
+                                          ? "text-amber-700"
+                                          : document.isDeleted
+                                            ? "text-rose-700"
+                                            : "text-sky-700",
+                                      )}
+                                    >
+                                      <span>{document.requirement}</span>
+                                      <span className="text-[11px] text-slate-400 font-normal">
+                                        ·{" "}
+                                        {isPhotographDocument(document)
+                                          ? "Allowed: .png, .jpeg, .jpg (Max 10MB)"
+                                          : "Allowed: .pdf, .jpg, .jpeg, .png (Max 10MB)"}
                                       </span>
-                                    ) : null}
+                                    </p>
                                   </div>
-                                  <p
-                                    className={cn(
-                                      "text-xs mt-0.5",
-                                      isStaffOnly
-                                        ? "text-amber-700"
-                                        : "text-sky-700",
-                                    )}
-                                  >
-                                    {document.requirement}
-                                    <span className="block text-[10px] text-slate-400 font-normal mt-0.5">
-                                      {isPhotographDocument(document)
-                                        ? "Allowed: .png, .jpeg, .jpg (Max 10MB)"
-                                        : "Allowed: .pdf, .jpg, .jpeg, .png (Max 10MB)"}
-                                    </span>
-                                  </p>
                                 </div>
-                                <div>
+                                <div className="shrink-0 self-end sm:self-center">
                                   <input
                                     accept={
                                       isPhotographDocument(document)
@@ -11773,23 +12247,40 @@ export function DsaProfilePage({ id }: { id: string }) {
                                               `Uploaded by ${actorRole} (${currentUser?.name || actorRole})`,
                                             );
                                           } else {
+                                            const docTitle = document.document_title || undefined;
+                                            const docFy = document.financial_year || undefined;
+                                            const remarkParts = [
+                                              docTitle ? `Document Title: ${docTitle}` : null,
+                                              docFy ? `Financial Year: ${docFy}` : null,
+                                              `Uploaded by Maker (${currentUser?.name || "Maker"})`,
+                                            ].filter(Boolean);
                                             await uploadDsaDocument(dsa.id, {
                                               file,
                                               document_type:
                                                 document.document_type,
+                                              document_title: docTitle,
+                                              financial_year: docFy,
                                               owner_name: dsa.name,
-                                              remarks: `Uploaded by Maker (${currentUser?.name || "Maker"})`,
+                                              remarks: remarkParts.join(" | "),
                                             });
                                           }
-                                          await fetchDsaDetail(dsa.id);
-                                          await fetchBackendDocuments(true);
-                                          // Refresh checklist after upload
-                                          adminApi
-                                            .getDsaDocumentChecklist(dsa.id)
-                                            .then((res: any) =>
-                                              setDocChecklist(res?.data ?? res),
-                                            )
-                                            .catch(() => {});
+                                          setOptimisticDeletedDocs((prev) =>
+                                            prev.filter(
+                                              (item) =>
+                                                `del-${item.id ?? item.document_type}` !==
+                                                document.slotKey,
+                                            ),
+                                          );
+                                          await Promise.all([
+                                            fetchDsaDetail(dsa.id),
+                                            fetchBackendDocuments(true),
+                                            adminApi
+                                              .getDsaDocumentChecklist(dsa.id)
+                                              .then((res: any) =>
+                                                setDocChecklist(res?.data ?? res),
+                                              )
+                                              .catch(() => {}),
+                                          ]);
                                           toast({
                                             title: "Document Uploaded",
                                             description: `${document.display_name} uploaded successfully.`,

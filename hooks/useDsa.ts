@@ -952,7 +952,7 @@ export function useDsa() {
   );
 
   const uploadDsaDocument = useCallback(
-    async (idOrCode: number | string, payload: { file: File; document_type: string; owner_name?: string; remarks?: string; financial_year?: string; replace_document_id?: number }) => {
+    async (idOrCode: number | string, payload: { file: File; document_type: string; document_title?: string; owner_name?: string; remarks?: string; financial_year?: string; replace_document_id?: number }) => {
       setActionLoading(true);
       try {
         const response = await adminApi.uploadDsaDocument(idOrCode, payload);
@@ -987,7 +987,12 @@ export function useDsa() {
             ...prev,
             documents: (prev.documents || []).map((doc: any) =>
               String(doc.id) === String(payload.document_id)
-                ? { ...doc, status: payload.status, remarks: payload.remarks }
+                ? {
+                    ...doc,
+                    status: response.data?.current_status ?? payload.status,
+                    document_title: response.data?.document_title ?? doc.document_title ?? null,
+                    remarks: response.data?.remarks ?? doc.remarks ?? payload.remarks,
+                  }
                 : doc
             ),
           };
@@ -1017,6 +1022,15 @@ export function useDsa() {
       setActionLoading(true);
       try {
         const response = await adminApi.deleteDsaDocument(idOrCode, payload);
+        setCurrentDsa((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            documents: (prev.documents || []).filter(
+              (doc: any) => String(doc.id) !== String(payload.document_id)
+            ),
+          };
+        });
         toast({
           title: "Document deleted",
           description: "Document removed successfully.",
