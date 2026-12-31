@@ -509,7 +509,7 @@ export function Modal({
     (MODAL_WIDTH_FALLBACKS[width] ? MODAL_WIDTH_FALLBACKS[width] : undefined);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6" style={{ outline: 'none' }}>
+    <div className="fixed inset-0 z-[65] flex items-center justify-center p-4 sm:p-6" style={{ outline: 'none' }}>
       <button
         aria-label="Close modal overlay"
         className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs transition-opacity"
