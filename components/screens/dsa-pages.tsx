@@ -4438,9 +4438,9 @@ export function DsaProfilePage({ id }: { id: string }) {
   const canViewCibilReport = Boolean(
     currentUser?.role !== "DSA Partner" &&
     currentUser?.role !== "Customer" &&
-    (isMakerUser ||
-      isMakerLevel ||
-      isCheckerRole ||
+    !isMakerUser &&
+    !isMakerLevel &&
+    (isCheckerRole ||
       isCheckerLevel ||
       isSubRegionRole ||
       isDgmRole ||
@@ -4449,7 +4449,7 @@ export function DsaProfilePage({ id }: { id: string }) {
       isHoHeadRole ||
       isL7User ||
       isAdminOrSuperAdmin ||
-      (workflowLevelInfo && workflowLevelInfo.currentLevel >= 1)),
+      (workflowLevelInfo && workflowLevelInfo.currentLevel >= 2)),
   );
 
   const DEVIATION_AUTHORITY_ROLES = [
@@ -5737,6 +5737,7 @@ export function DsaProfilePage({ id }: { id: string }) {
     setOptimisticDeletedDocs([]);
     setOpenDocActionMenuKey(null);
     setOtherDocTitle("");
+    setCibilReportMeta(null);
     docsFetchedForDsaRef.current = null;
   }, [dsa?.id]);
 
@@ -5774,6 +5775,15 @@ export function DsaProfilePage({ id }: { id: string }) {
   }, [dsa?.id, fetchBackendDocuments]);
   useEffect(() => {
     if (!dsa?.id || !canViewCibilReport) return;
+    const hasCibilDoc =
+      backendDocs.some((d: any) => isCibilReportDocument(d)) ||
+      (dsa?.documents || []).some((d: any) => isCibilReportDocument(d));
+    const hasCibilVerified =
+      Boolean(verifiedKyc.cibil) ||
+      isKycTypeVerified("cibil", ["CIBIL", "BUREAU", "TRANSUNION"], false) ||
+      (dsa?.cibil_status &&
+        String(dsa.cibil_status).toUpperCase() === "SUCCESS");
+    if (!hasCibilDoc && !hasCibilVerified) return;
     let active = true;
     setLoadingCibilReport(true);
     adminApi
@@ -5797,7 +5807,16 @@ export function DsaProfilePage({ id }: { id: string }) {
     return () => {
       active = false;
     };
-  }, [dsa?.id, canViewCibilReport, backendDocs]);
+  }, [
+    dsa?.id,
+    dsa?.documents,
+    dsa?.verifications,
+    dsa?.cibil_status,
+    canViewCibilReport,
+    backendDocs,
+    verifiedKyc.cibil,
+    isKycTypeVerified,
+  ]);
 
   const openDocPreview = async (doc: any) => {
     if (isDdReviewReportDocument(doc) && dsa?.id) {
@@ -7155,6 +7174,7 @@ export function DsaProfilePage({ id }: { id: string }) {
   }
 
   if (
+    canViewCibilReport &&
     (cibilReportMeta?.document ||
       cibilReportMeta?.generated ||
       (dsa?.cibil_score &&
