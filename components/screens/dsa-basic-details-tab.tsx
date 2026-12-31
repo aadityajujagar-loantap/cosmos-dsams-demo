@@ -584,7 +584,7 @@ export function DsaBasicDetailsTab({
           first_name: dsa.first_name || "",
           middle_name: dsa.middle_name || "",
           last_name: dsa.last_name || "",
-          entity_name: dsa.entity_name || dsa.name || "",
+          ...(isEntity ? { entity_name: dsa.entity_name || dsa.name || "" } : {}),
           contact_person: dsa.contact_person || "",
           constitution: normalizeConstitution(dsa.constitution || dsa.business_type || ""),
           business_type: dsa.business_type || normalizeConstitution(dsa.constitution || dsa.business_type || ""),
@@ -952,6 +952,7 @@ export function DsaBasicDetailsTab({
             .join(" ");
           // Explicitly include individual fields so backend updates them and UI reflects changes
           payload.contact_person = [payload.first_name, payload.last_name].filter(Boolean).join(" ");
+          delete payload.entity_name;
         } else {
           payload.name = payload.entity_name;
         }
@@ -1474,12 +1475,13 @@ export function DsaBasicDetailsTab({
             <DetailItem
               label={isEntity ? "Registered Entity / Firm Name" : "Applicant Full Name"}
               value={
-                dsa.entity_name ||
-                [dsa.applicant_title, dsa.first_name, dsa.middle_name, dsa.last_name]
-                  .filter(Boolean)
-                  .join(" ") ||
-                dsa.name ||
-                "—"
+                isEntity
+                  ? (dsa.entity_name || dsa.name || dsa.contact_person || "—")
+                  : ([dsa.applicant_title, dsa.first_name, dsa.middle_name, dsa.last_name]
+                      .filter(Boolean)
+                      .join(" ") ||
+                      dsa.name ||
+                      "—")
               }
             />
             <DetailItem

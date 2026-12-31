@@ -131,10 +131,10 @@ export function normalizeDsaData(dsa: any): any {
       : "");
 
   // 8. Contact person & name
-  const isEntity =
-    String(dsa.dsa_type || dsa.entity_type || (dsa as any).business_type || "").toUpperCase() === "ENTITY";
+  const dsaTypeUpper = String(dsa.dsa_type || dsa.entity_type || (dsa as any).business_type || "").toUpperCase();
+  const isEntity = dsaTypeUpper === "ENTITY" || dsaTypeUpper === "NON_INDIVIDUAL";
 
-  const entityName = (dsa as any).entity_name || (dsa as any).company_name || "";
+  const entityName = isEntity ? ((dsa as any).entity_name || (dsa as any).company_name || "") : "";
 
   const individualName =
     [dsa.first_name, dsa.middle_name, dsa.last_name].filter(Boolean).length > 0
@@ -213,6 +213,7 @@ export function normalizeDsaData(dsa: any): any {
     ...dsa,
     dsa_code: normalizedDsaCode,
     code: normalizedCode,
+    entity_name: isEntity ? (dsa.entity_name ?? null) : null,
     name: fullName,
     contact_person: contactPerson,
     gst_applicable: isGstApplicable,

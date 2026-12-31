@@ -532,6 +532,9 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
   const selfDraftActiveRef = useRef<boolean>(mode !== "self");
   const draftHydratedRef = useRef<boolean>(false);
   const draftSaveInFlightRef = useRef<boolean>(false);
+  const draftSavePromiseRef = useRef<Promise<void> | null>(null);
+  const draftEpochRef = useRef<number>(0);
+  const branchKycTempIdRef = useRef<string | null>(null);
   const pendingDraftSaveRef = useRef<DsaOnboardingDraftSavePayload | null>(null);
   const lastSavedDraftJsonRef = useRef<string>("");
   const submittedDsaRef = useRef<boolean>(false);
@@ -1083,6 +1086,9 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
       return;
     }
     if (data.createdDsaId && mode === "self") setCreatedDsaId(data.createdDsaId);
+    if (typeof data.draftKycTempId === "string" && data.draftKycTempId.trim()) {
+      branchKycTempIdRef.current = data.draftKycTempId.trim();
+    }
     if (data.step) setStep(data.step);
     if (data.dsaType) setDsaType(data.dsaType);
     if (data.branchId) setBranchId(String(data.branchId));
@@ -1396,6 +1402,8 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
   }, [mode, applyDraftPayload, toast]);
 
   const clearDraft = () => {
+    draftEpochRef.current += 1;
+    branchKycTempIdRef.current = null;
     setCreatedDsaId(null);
     submittedDsaRecordRef.current = null;
     uploadedDocKeysRef.current.clear();
@@ -1431,6 +1439,7 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
           localStorage.removeItem(legacyKey);
           sessionStorage.removeItem(legacyKey);
         }
+        sessionStorage.removeItem(`cosmos_dsa_pending_verification_${mode}`);
       } catch (e) {
         console.warn("Failed to clear draft:", e);
       }
@@ -1614,9 +1623,16 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
   };
 
   const handleConfirmDeleteSelfDraft = async () => {
-    const token = selfDraftTokenRef.current || (typeof window !== "undefined" ? localStorage.getItem(SELF_DRAFT_TOKEN_KEY) : null);
+    draftEpochRef.current += 1;
+    pendingDraftSaveRef.current = null;
     setDeletingSelfDraft(true);
     try {
+      if (draftSavePromiseRef.current) {
+        try {
+          await draftSavePromiseRef.current;
+        } catch {}
+      }
+      const token = selfDraftTokenRef.current || (typeof window !== "undefined" ? localStorage.getItem(SELF_DRAFT_TOKEN_KEY) : null);
       if (token) {
         try {
           await adminApi.deleteSelfDsaDraft(token);
@@ -1671,74 +1687,88 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
     }
 
     const canKeepalive = useKeepalive && sig.length < 55000;
+    const epoch = draftEpochRef.current;
     draftSaveInFlightRef.current = true;
     setDraftStatus("saving");
-    try {
-      if (mode === "self") {
-        const res = selfDraftExistsRef.current
-          ? await adminApi.updateSelfDsaDraft(body, { keepalive: canKeepalive })
-          : await adminApi.createSelfDsaDraft(body, { keepalive: canKeepalive });
-        const saved = res?.data;
-        if (saved) {
-          selfDraftExistsRef.current = true;
-          setSelfDraft(saved);
-          if (typeof window !== "undefined") {
-            try {
-              const url = new URL(window.location.href);
-              url.searchParams.set("resumeDraft", "1");
-              window.history.replaceState(null, "", url.toString());
-            } catch {}
+    const runSave = (async () => {
+      try {
+        if (mode === "self") {
+          const res = selfDraftExistsRef.current
+            ? await adminApi.updateSelfDsaDraft(body, { keepalive: canKeepalive })
+            : await adminApi.createSelfDsaDraft(body, { keepalive: canKeepalive });
+          if (epoch !== draftEpochRef.current || submittedDsaRef.current) return;
+          const saved = res?.data;
+          if (saved) {
+            selfDraftExistsRef.current = true;
+            setSelfDraft(saved);
+            if (typeof window !== "undefined") {
+              try {
+                const url = new URL(window.location.href);
+                url.searchParams.set("resumeDraft", "1");
+                window.history.replaceState(null, "", url.toString());
+              } catch {}
+            }
+          }
+        } else {
+          const targetId = activeDraftIdRef.current;
+          const payloadWithLock =
+            targetId && draftUpdatedAtRef.current
+              ? { ...body, expected_updated_at: draftUpdatedAtRef.current }
+              : body;
+          const res = targetId
+            ? await adminApi.updateDsaDraft(targetId, payloadWithLock, { keepalive: canKeepalive })
+            : await adminApi.createDsaDraft(body, { keepalive: canKeepalive });
+          if (epoch !== draftEpochRef.current || submittedDsaRef.current) return;
+          const saved = res?.data;
+          if (saved?.updated_at) {
+            draftUpdatedAtRef.current = saved.updated_at;
+          }
+          if (saved?.id && !targetId) {
+            activeDraftIdRef.current = saved.id;
+            setActiveDraftId(saved.id);
+            if (typeof window !== "undefined") {
+              try {
+                const url = new URL(window.location.href);
+                url.searchParams.set("draftId", String(saved.id));
+                window.history.replaceState(null, "", url.toString());
+              } catch {}
+            }
           }
         }
-      } else {
-        const targetId = activeDraftIdRef.current;
-        const payloadWithLock =
-          targetId && draftUpdatedAtRef.current
-            ? { ...body, expected_updated_at: draftUpdatedAtRef.current }
-            : body;
-        const res = targetId
-          ? await adminApi.updateDsaDraft(targetId, payloadWithLock, { keepalive: canKeepalive })
-          : await adminApi.createDsaDraft(body, { keepalive: canKeepalive });
-        const saved = res?.data;
-        if (saved?.updated_at) {
-          draftUpdatedAtRef.current = saved.updated_at;
+        lastSavedDraftJsonRef.current = sig;
+        if (pendingDraftSaveRef.current && JSON.stringify(pendingDraftSaveRef.current) === sig) {
+          pendingDraftSaveRef.current = null;
         }
-        if (saved?.id && !targetId) {
-          activeDraftIdRef.current = saved.id;
-          setActiveDraftId(saved.id);
-          if (typeof window !== "undefined") {
-            try {
-              const url = new URL(window.location.href);
-              url.searchParams.set("draftId", String(saved.id));
-              window.history.replaceState(null, "", url.toString());
-            } catch {}
-          }
+        setDraftStatus("saved");
+      } catch (err: any) {
+        if (epoch !== draftEpochRef.current || submittedDsaRef.current) return;
+        console.warn("Failed to save DSA onboarding draft:", err);
+        if (err?.status === 409) {
+          pendingDraftSaveRef.current = null;
+          setDraftStatus("error");
+          toast({
+            title: "Draft Modified by Another User",
+            description: err?.data?.message || err?.message || "Another user in your branch updated this draft. Reload the page to see latest changes.",
+            variant: "destructive",
+          });
+          return;
         }
-      }
-      lastSavedDraftJsonRef.current = sig;
-      if (pendingDraftSaveRef.current && JSON.stringify(pendingDraftSaveRef.current) === sig) {
-        pendingDraftSaveRef.current = null;
-      }
-      setDraftStatus("saved");
-    } catch (err: any) {
-      console.warn("Failed to save DSA onboarding draft:", err);
-      if (err?.status === 409) {
-        pendingDraftSaveRef.current = null;
         setDraftStatus("error");
-        toast({
-          title: "Draft Modified by Another User",
-          description: err?.data?.message || err?.message || "Another user in your branch updated this draft. Reload the page to see latest changes.",
-          variant: "destructive",
-        });
-        return;
+      } finally {
+        draftSaveInFlightRef.current = false;
+        draftSavePromiseRef.current = null;
+        if (
+          epoch === draftEpochRef.current &&
+          pendingDraftSaveRef.current &&
+          !submittedDsaRef.current &&
+          JSON.stringify(pendingDraftSaveRef.current) !== lastSavedDraftJsonRef.current
+        ) {
+          void flushBackendDraft(false);
+        }
       }
-      setDraftStatus("error");
-    } finally {
-      draftSaveInFlightRef.current = false;
-      if (pendingDraftSaveRef.current && !submittedDsaRef.current && JSON.stringify(pendingDraftSaveRef.current) !== lastSavedDraftJsonRef.current) {
-        void flushBackendDraft(false);
-      }
-    }
+    })();
+    draftSavePromiseRef.current = runSave;
+    await runSave;
   }, [mode, toast]);
 
   // Persist draft state in database (both Branch Maker multiple drafts and Self-Onboarding single draft)
@@ -1831,6 +1861,10 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         reference2Contact,
         visitReportRemarks,
         declarationAgreed,
+        draftKycTempId:
+          mode === "branch"
+            ? (branchKycTempIdRef.current ||= generateSelfDraftToken())
+            : (otpReferenceId || selfDraftTokenRef.current || undefined),
       };
 
       const isCheckerAccount =
@@ -2496,17 +2530,21 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
         }
       }
 
+      const resolvedKycTempId =
+        mode === "self"
+          ? (otpReferenceId || selfDraftTokenRef.current || undefined)
+          : (branchKycTempIdRef.current ||= generateSelfDraftToken());
       const res: any = isEntity
         ? await adminApi.verifyPanEntity({
             pan: trimmedPan,
-            dsa_temp_id: otpReferenceId || undefined,
+            dsa_temp_id: resolvedKycTempId,
             entity_name: entityName || undefined,
             mobile: resolvedContactMobile,
             email: resolvedContactEmail,
           })
         : await adminApi.verifyPanAdvance({
             pan: trimmedPan,
-            dsa_temp_id: otpReferenceId || undefined,
+            dsa_temp_id: resolvedKycTempId,
             mobile: resolvedContactMobile,
             email: resolvedContactEmail,
           });
@@ -2747,7 +2785,15 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
 
     setVerifyingStakeholderIdx(index);
     try {
-      const res: any = await adminApi.verifyPanAdvance({ pan: trimmedPan, is_stakeholder: true } as any);
+      const resolvedKycTempId =
+        mode === "self"
+          ? (otpReferenceId || selfDraftTokenRef.current || undefined)
+          : (branchKycTempIdRef.current ||= generateSelfDraftToken());
+      const res: any = await adminApi.verifyPanAdvance({
+        pan: trimmedPan,
+        dsa_temp_id: resolvedKycTempId,
+        is_stakeholder: true,
+      } as any);
       const resData = res?.data ?? res;
       const isSuccess = Boolean(res?.success || resData?.status === "SUCCESS");
       const detailsData = resData?.details?.data || resData?.data || resData;
@@ -3532,12 +3578,17 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
           if (selfDraftTokenRef.current) {
             payload.draft_token = selfDraftTokenRef.current;
           }
+          const kycTemp = otpReferenceId || selfDraftTokenRef.current;
+          if (kycTemp) payload.dsa_temp_id = kycTemp;
           const res = await adminApi.submitSelfOnboarding(payload);
           resultDsa = res?.data ?? res;
           dsaId = resultDsa?.id || resultDsa?.dsa_code || "";
         } else {
           if (activeDraftIdRef.current) {
             payload.draft_id = activeDraftIdRef.current;
+          }
+          if (branchKycTempIdRef.current) {
+            payload.dsa_temp_id = branchKycTempIdRef.current;
           }
           const res = await adminApi.submitBranchOnboarding(payload);
           resultDsa = res?.data ?? res;
@@ -3978,7 +4029,10 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => setDeleteSelfDraftOpen(true)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeleteSelfDraftOpen(true);
+                    }}
                     className="border-rose-200 text-rose-600 hover:bg-rose-50 hover:text-rose-700 gap-1.5"
                   >
                     <Trash2 className="h-3.5 w-3.5" /> Delete
@@ -4021,7 +4075,10 @@ export function DsaOnboardingForm({ mode, onSuccess }: DsaOnboardingFormProps) {
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => setDeleteSelfDraftOpen(true)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeleteSelfDraftOpen(true);
+                  }}
                   className="border-rose-200 text-rose-600 hover:bg-rose-50 gap-1"
                 >
                   <Trash2 className="h-3 w-3" /> Delete Draft

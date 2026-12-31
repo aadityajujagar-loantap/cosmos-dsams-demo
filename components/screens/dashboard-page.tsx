@@ -210,16 +210,36 @@ export function DashboardPage() {
 
   async function confirmDeleteDraft() {
     if (!deleteDraftTarget) return;
+    const target = deleteDraftTarget;
     setDeleteDraftBusy(true);
     try {
-      await adminApi.deleteDsaDraft(deleteDraftTarget.id);
-      setMakerDrafts((prev) => prev.filter((item) => item.id !== deleteDraftTarget.id));
+      try {
+        await adminApi.deleteDsaDraft(target.id);
+      } catch (err: any) {
+        if (err?.status !== 404) {
+          throw err;
+        }
+      }
+      setMakerDrafts((prev) => prev.filter((item) => item.id !== target.id));
+      if (typeof window !== "undefined") {
+        const userDraftKey = currentUser?.id
+          ? `cosmos_dsa_onboarding_v2_branch_${currentUser.id}`
+          : "cosmos_dsa_onboarding_v2_branch";
+        try {
+          sessionStorage.removeItem(userDraftKey);
+          localStorage.removeItem(userDraftKey);
+          sessionStorage.removeItem("cosmos_dsa_onboarding_v2_branch");
+          localStorage.removeItem("cosmos_dsa_onboarding_v2_branch");
+          sessionStorage.removeItem("cosmos_dsa_pending_verification_branch");
+        } catch {}
+      }
       toast({
         title: "Draft Deleted Permanently",
-        description: `Draft for "${deleteDraftTarget.applicant_name || "Untitled Draft"}" has been hard-deleted.`,
+        description: `Draft for "${target.applicant_name || "Untitled Draft"}" has been hard-deleted.`,
         variant: "success",
       });
       setDeleteDraftTarget(null);
+      void fetchMakerDrafts();
     } catch (err: any) {
       toast({
         title: "Failed to Delete Draft",
@@ -2195,7 +2215,10 @@ export function DashboardPage() {
                                   </Button>
                                 </Link>
                                 <Button
-                                  onClick={() => setDeleteDraftTarget(draft)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setDeleteDraftTarget(draft);
+                                  }}
                                   size="sm"
                                   type="button"
                                   variant="outline"
@@ -2518,6 +2541,8 @@ export function DashboardPage() {
             </Card>
           </div>
         )}
+        </>
+        )}
         <Modal
           onClose={() => {
             setCallBackTarget(null);
@@ -2615,8 +2640,6 @@ export function DashboardPage() {
             </div>
           </div>
         </Modal>
-        </>
-        )}
       </div>
     );
   } else if (currentUser.role === "DSA Partner") {
