@@ -248,6 +248,42 @@ function formatAadhaarNumber(val?: string): string {
   return maskAadhaar(val);
 }
 
+const APPLICANT_TITLE_OPTIONS = ["Mr.", "Mrs.", "Ms.", "M/s", "Miss", "Master", "Dr."];
+
+function calculateAgeFromDob(dob?: string | null): string {
+  if (!dob) return "";
+  const match = String(dob).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  let year: number;
+  let month: number;
+  let day: number;
+  if (match) {
+    year = Number(match[1]);
+    month = Number(match[2]);
+    day = Number(match[3]);
+  } else {
+    const parsed = new Date(dob);
+    if (isNaN(parsed.getTime())) return "";
+    year = parsed.getFullYear();
+    month = parsed.getMonth() + 1;
+    day = parsed.getDate();
+  }
+  const today = new Date();
+  let calcAge = today.getFullYear() - year;
+  const monthDiff = today.getMonth() + 1 - month;
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < day)) {
+    calcAge--;
+  }
+  return calcAge >= 0 && calcAge < 120 ? String(calcAge) : "";
+}
+
+function formatAadhaarGrouped(value?: string | null): string {
+  if (!value) return "";
+  const raw = String(value).replace(/\D/g, "").slice(0, 12);
+  if (raw.length > 8) return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8)}`;
+  if (raw.length > 4) return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+  return raw;
+}
+
 export type DetailBlockKey =
   | "sourcing"
   | "applicant"
@@ -285,13 +321,16 @@ export const DOC_LINKED_FIELDS: Record<string, { document_type: string; label: s
 
 /** True when the field value differs from the stored DSA value. */
 export function isFieldChanged(field: string, formValue: any, dsa: any): boolean {
+  if (field === "aadhaar_no") {
+    const rawForm = String(formValue ?? "").trim();
+    if (!rawForm || /[Xx*]/.test(rawForm)) return false;
+    const formDigits = rawForm.replace(/\D/g, "");
+    if (!formDigits) return false;
+    const storedDigits = String(dsa.aadhaar_no || dsa.aadhaar || "").replace(/\D/g, "");
+    return formDigits !== storedDigits;
+  }
   const norm = (v: any) => String(v ?? "").trim();
-  const dsaVal =
-    field === "aadhaar_no"
-      ? dsa.aadhaar_no || dsa.aadhaar || ""
-      : field === "gst"
-        ? dsa.gst || ""
-        : dsa[field] ?? "";
+  const dsaVal = field === "gst" ? dsa.gst || "" : dsa[field] ?? "";
   return norm(formValue) !== norm(dsaVal);
 }
 
@@ -418,34 +457,12 @@ export function DsaBasicDetailsTab({
     }
   }, [formData.first_name, formData.last_name, isEntity, activeEditBlock]);
 
-  // Sync age <-> date_of_birth for Individual DSAs
+  // Sync age from date_of_birth whenever DOB is set on Individual DSAs
   useEffect(() => {
-    if (!isEntity && activeEditBlock === "applicant") {
-      const dob = formData.date_of_birth;
-      const age = formData.age;
-      const today = new Date();
-      
-      if (dob && !age) {
-        // DOB changed, calculate age
-        const birthDate = new Date(dob);
-        let calcAge = today.getFullYear() - birthDate.getFullYear();
-        const monthDiff = today.getMonth() - birthDate.getMonth();
-        if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
-          calcAge--;
-        }
-        if (calcAge >= 0 && calcAge < 120 && String(calcAge) !== String(formData.age)) {
-          setFormData((prev) => ({ ...prev, age: String(calcAge) }));
-        }
-      } else if (age && !dob) {
-        // Age changed, calculate DOB (approximate - Jan 1 of birth year)
-        const ageNum = parseInt(age, 10);
-        if (!isNaN(ageNum) && ageNum >= 18 && ageNum <= 100) {
-          const birthYear = today.getFullYear() - ageNum;
-          const newDob = `${birthYear}-01-01`;
-          if (formData.date_of_birth !== newDob) {
-            setFormData((prev) => ({ ...prev, date_of_birth: newDob }));
-          }
-        }
+    if (!isEntity && activeEditBlock === "applicant" && formData.date_of_birth) {
+      const calcAge = calculateAgeFromDob(formData.date_of_birth);
+      if (calcAge && calcAge !== String(formData.age ?? "")) {
+        setFormData((prev) => ({ ...prev, age: calcAge }));
       }
     }
   }, [formData.date_of_birth, formData.age, isEntity, activeEditBlock]);
@@ -550,7 +567,18 @@ export function DsaBasicDetailsTab({
         });
         break;
 
-      case "applicant":
+      case "applicant": {
+        const rawDob = dsa.date_of_birth
+          ? String(dsa.date_of_birth).substring(0, 10)
+          : dsa.dob || dsa.doi || dsa.date_of_incorporation
+            ? String(dsa.dob || dsa.doi || dsa.date_of_incorporation).substring(0, 10)
+            : "";
+        const storedAadhaar = String(dsa.aadhaar_no || dsa.aadhaar || "").trim();
+        const cleanStoredAadhaar =
+          storedAadhaar && !/[Xx*]/.test(storedAadhaar)
+            ? storedAadhaar.replace(/\D/g, "").slice(0, 12)
+            : "";
+        setIsAadhaarFieldFocused(false);
         setFormData({
           applicant_title: dsa.applicant_title || "",
           first_name: dsa.first_name || "",
@@ -571,17 +599,14 @@ export function DsaBasicDetailsTab({
                     : "",
               }
             : {
-                date_of_birth: dsa.date_of_birth
-                  ? String(dsa.date_of_birth).substring(0, 10)
-                  : dsa.dob || dsa.doi || dsa.date_of_incorporation
-                    ? String(dsa.dob || dsa.doi || dsa.date_of_incorporation).substring(0, 10)
-                    : "",
-                age: dsa.age || "",
+                date_of_birth: rawDob,
+                age: rawDob ? (calculateAgeFromDob(rawDob) || (dsa.age ? String(dsa.age) : "")) : (dsa.age || ""),
               }),
           education_qualification: dsa.education_qualification || "",
-          aadhaar_no: dsa.aadhaar_no || dsa.aadhaar || "",
+          aadhaar_no: cleanStoredAadhaar,
         });
         break;
+      }
 
       case "contact":
         setFormData({
@@ -765,20 +790,11 @@ export function DsaBasicDetailsTab({
   };
 
   const handleDobChange = (val: string) => {
-    const next: Record<string, any> = { date_of_birth: val };
-    if (val) {
-      const birthDate = new Date(val);
-      const today = new Date();
-      let ageCalc = today.getFullYear() - birthDate.getFullYear();
-      const monthDiff = today.getMonth() - birthDate.getMonth();
-      if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
-        ageCalc--;
-      }
-      if (ageCalc >= 0 && ageCalc < 120) {
-        next.age = ageCalc;
-      }
-    }
-    setFormData((prev) => ({ ...prev, ...next }));
+    setFormData((prev) => ({
+      ...prev,
+      date_of_birth: val,
+      age: val ? calculateAgeFromDob(val) : "",
+    }));
   };
 
   const validateBlock = (block: DetailBlockKey): boolean => {
@@ -792,10 +808,22 @@ export function DsaBasicDetailsTab({
           errs.constitution = "Constitution of Business is required for Entity";
         }
       } else {
-        if (!formData.first_name?.trim() && !dsa.first_name) errs.first_name = "First Name is required";
-        if (!formData.last_name?.trim() && !dsa.last_name) errs.last_name = "Last Name is required";
-        if (formData.aadhaar_no && !/^[0-9Xx* -]{4,14}$/.test(formData.aadhaar_no.trim())) {
-          errs.aadhaar_no = "Invalid Aadhaar format";
+        if (!formData.first_name?.trim()) errs.first_name = "First Name is required";
+        if (!formData.last_name?.trim()) errs.last_name = "Last Name is required";
+        if (formData.date_of_birth) {
+          const todayStr = new Date().toISOString().slice(0, 10);
+          if (String(formData.date_of_birth).slice(0, 10) > todayStr) {
+            errs.date_of_birth = "Date of Birth cannot be in the future";
+          } else if (!calculateAgeFromDob(formData.date_of_birth)) {
+            errs.date_of_birth = "Invalid Date of Birth";
+          }
+        }
+        const rawAadhaar = String(formData.aadhaar_no ?? "").trim();
+        if (rawAadhaar && !/[Xx*]/.test(rawAadhaar)) {
+          const digits = rawAadhaar.replace(/\D/g, "");
+          if (digits.length !== 12) {
+            errs.aadhaar_no = "Aadhaar number must be 12 digits";
+          }
         }
       }
     }
@@ -912,6 +940,13 @@ export function DsaBasicDetailsTab({
 
       if (block === "applicant") {
         if (!isEntity) {
+          payload.applicant_title = typeof payload.applicant_title === "string" ? payload.applicant_title.trim() : payload.applicant_title;
+          payload.first_name = typeof payload.first_name === "string" ? payload.first_name.trim() : payload.first_name;
+          payload.middle_name = typeof payload.middle_name === "string" ? payload.middle_name.trim() : payload.middle_name;
+          payload.last_name = typeof payload.last_name === "string" ? payload.last_name.trim() : payload.last_name;
+          if (payload.date_of_birth) {
+            payload.age = calculateAgeFromDob(payload.date_of_birth) || payload.age;
+          }
           payload.name = [payload.applicant_title, payload.first_name, payload.middle_name, payload.last_name]
             .filter(Boolean)
             .join(" ");
@@ -925,8 +960,15 @@ export function DsaBasicDetailsTab({
         }
       }
 
-      if (payload.aadhaar_no && (payload.aadhaar_no.includes("X") || payload.aadhaar_no.includes("*"))) {
+      if (payload.aadhaar_no && (String(payload.aadhaar_no).includes("X") || String(payload.aadhaar_no).includes("*"))) {
         delete payload.aadhaar_no;
+      } else if (typeof payload.aadhaar_no === "string") {
+        const aadhaarDigits = payload.aadhaar_no.replace(/\D/g, "").slice(0, 12);
+        if (aadhaarDigits) {
+          payload.aadhaar_no = aadhaarDigits;
+        } else {
+          delete payload.aadhaar_no;
+        }
       }
 
       if (block === "branch" && payload.branch_id) {
@@ -1204,65 +1246,80 @@ export function DsaBasicDetailsTab({
           <div className="bg-slate-50/70 p-4 rounded-lg border border-slate-200 space-y-4">
             {!isEntity ? (
               <div className="grid gap-3 sm:grid-cols-4">
-                <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 shadow-2xs">
+                <div className="rounded-md border border-slate-200 bg-white p-3 shadow-2xs">
                   <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">Title</Label>
-                  <Input
+                  <Select
                     value={formData.applicant_title || ""}
-                    disabled
-                    readOnly
-                    className="bg-slate-100 text-slate-500 cursor-not-allowed border-slate-200"
-                  />
+                    onChange={(e) => setFormData((prev) => ({ ...prev, applicant_title: e.target.value }))}
+                  >
+                    <option value="">Select Title</option>
+                    {APPLICANT_TITLE_OPTIONS.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                    {formData.applicant_title && !APPLICANT_TITLE_OPTIONS.includes(formData.applicant_title) && (
+                      <option value={formData.applicant_title}>{formData.applicant_title}</option>
+                    )}
+                  </Select>
                 </div>
-                <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 shadow-2xs">
-                  <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">First Name</Label>
+                <div className="rounded-md border border-slate-200 bg-white p-3 shadow-2xs">
+                  <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">First Name *</Label>
                   <Input
                     value={formData.first_name || ""}
-                    disabled
-                    readOnly
-                    className="bg-slate-100 text-slate-500 cursor-not-allowed border-slate-200"
+                    onChange={(e) => setFormData((prev) => ({ ...prev, first_name: e.target.value }))}
                     placeholder="First name"
                   />
+                  {errors.first_name && <p className="text-red-500 text-xs mt-1">{errors.first_name}</p>}
                 </div>
-                <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 shadow-2xs">
+                <div className="rounded-md border border-slate-200 bg-white p-3 shadow-2xs">
                   <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">Middle Name</Label>
                   <Input
                     value={formData.middle_name || ""}
-                    disabled
-                    readOnly
-                    className="bg-slate-100 text-slate-500 cursor-not-allowed border-slate-200"
+                    onChange={(e) => setFormData((prev) => ({ ...prev, middle_name: e.target.value }))}
                     placeholder="Middle name"
                   />
                 </div>
-                <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 shadow-2xs">
-                  <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">Last Name</Label>
+                <div className="rounded-md border border-slate-200 bg-white p-3 shadow-2xs">
+                  <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">Last Name *</Label>
                   <Input
                     value={formData.last_name || ""}
-                    disabled
-                    readOnly
-                    className="bg-slate-100 text-slate-500 cursor-not-allowed border-slate-200"
+                    onChange={(e) => setFormData((prev) => ({ ...prev, last_name: e.target.value }))}
                     placeholder="Last name"
                   />
+                  {errors.last_name && <p className="text-red-500 text-xs mt-1">{errors.last_name}</p>}
                 </div>
 
-                <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 shadow-2xs">
+                <div className="rounded-md border border-slate-200 bg-white p-3 shadow-2xs">
                   <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">Date of Birth (DOB)</Label>
                   <Input
                     type="date"
+                    max={new Date().toISOString().slice(0, 10)}
                     value={formData.date_of_birth || ""}
-                    disabled
-                    readOnly
-                    className="bg-slate-100 text-slate-500 cursor-not-allowed border-slate-200"
+                    onChange={(e) => handleDobChange(e.target.value)}
                   />
+                  {errors.date_of_birth && <p className="text-red-500 text-xs mt-1">{errors.date_of_birth}</p>}
                 </div>
                 <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 shadow-2xs">
                   <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">Age (Years)</Label>
                   <Input
                     type="number"
                     value={formData.age || ""}
-                    disabled
-                    readOnly
-                    className="bg-slate-100 text-slate-500 cursor-not-allowed border-slate-200"
-                    placeholder="Age"
+                    readOnly={Boolean(formData.date_of_birth)}
+                    onChange={(e) => {
+                      if (formData.date_of_birth) return;
+                      setFormData((prev) => ({
+                        ...prev,
+                        age: e.target.value.replace(/\D/g, "").slice(0, 3),
+                      }));
+                    }}
+                    title={formData.date_of_birth ? "Auto-calculated from Date of Birth" : undefined}
+                    className={
+                      formData.date_of_birth
+                        ? "bg-slate-100 text-slate-600 cursor-not-allowed border-slate-200"
+                        : "bg-white border-slate-200"
+                    }
+                    placeholder="Auto-calculated"
                   />
                 </div>
                 <div className="rounded-md border border-slate-200 bg-white p-3 shadow-2xs">
@@ -1277,6 +1334,10 @@ export function DsaBasicDetailsTab({
                     <option value="Undergraduate">Undergraduate</option>
                     <option value="Professional (CA/CS/CFA)">Professional (CA/CS/CFA)</option>
                     <option value="Other">Other</option>
+                    {formData.education_qualification &&
+                      !["Graduate", "Post Graduate", "Undergraduate", "Professional (CA/CS/CFA)", "Other"].includes(
+                        formData.education_qualification
+                      ) && <option value={formData.education_qualification}>{formData.education_qualification}</option>}
                   </Select>
                   {isFieldChanged("education_qualification", formData.education_qualification, dsa) && (
                     <SupportingDocInput
@@ -1287,18 +1348,37 @@ export function DsaBasicDetailsTab({
                     />
                   )}
                 </div>
-                <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 shadow-2xs">
+                <div className="rounded-md border border-slate-200 bg-white p-3 shadow-2xs">
                   <Label className="text-xs font-semibold uppercase text-slate-500 mb-1.5 block">
                     Aadhaar (12 Digits)
                   </Label>
                   <Input
-                    value={maskAadhaar(formData.aadhaar_no || dsa.aadhaar_no || dsa.aadhaar)}
-                    readOnly
-                    disabled
-                    title="Aadhaar cannot be edited."
-                    placeholder="12 digit Aadhaar"
-                    className="font-mono bg-slate-100 text-slate-500 cursor-not-allowed border-slate-200"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={
+                      isAadhaarFieldFocused
+                        ? formatAadhaarGrouped(formData.aadhaar_no)
+                        : maskAadhaar(formData.aadhaar_no || dsa.aadhaar_no || dsa.aadhaar)
+                    }
+                    onFocus={() => setIsAadhaarFieldFocused(true)}
+                    onBlur={() => setIsAadhaarFieldFocused(false)}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, "").slice(0, 12);
+                      setFormData((prev) => ({ ...prev, aadhaar_no: digits }));
+                    }}
+                    maxLength={14}
+                    placeholder={dsa.aadhaar_no || dsa.aadhaar ? maskAadhaar(dsa.aadhaar_no || dsa.aadhaar) : "XXXX-XXXX-XXXX"}
+                    className="font-mono bg-white border-slate-200"
                   />
+                  {errors.aadhaar_no && <p className="text-red-500 text-xs mt-1">{errors.aadhaar_no}</p>}
+                  {isFieldChanged("aadhaar_no", formData.aadhaar_no, dsa) && (
+                    <SupportingDocInput
+                      field="aadhaar_no"
+                      file={supportingFiles.aadhaar_no}
+                      onPick={(f) => pickSupportingFile("aadhaar_no", f)}
+                      onClear={() => clearSupportingFile("aadhaar_no")}
+                    />
+                  )}
                 </div>
               </div>
             ) : (
